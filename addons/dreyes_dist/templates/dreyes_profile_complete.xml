@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <template id="portal_distributor_profile" name="Perfil de distribuidor">
+    <template id="portal_distributor_profile" name="Perfil de cliente">
         <t t-call="portal.portal_layout">
             <t t-set="no_breadcrumbs" t-value="True"/>
             <t t-set="body_classname" t-value="(body_classname or '') + ' sd_distributor_profile_page'"/>
@@ -8,13 +8,13 @@
                 <nav class="sd_profile_breadcrumbs mx-auto" aria-label="Migas de pan">
                     <ol class="breadcrumb mb-0">
                         <li class="breadcrumb-item"><a href="/my/home">Mi cuenta</a></li>
-                        <li class="breadcrumb-item active" aria-current="page">Perfil de distribuidor</li>
+                        <li class="breadcrumb-item active" aria-current="page">Perfil de cliente</li>
                     </ol>
                 </nav>
                 <div class="sd_profile_form_shell mx-auto">
                     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
                         <div>
-                            <h1 class="sd_profile_title mb-1">Perfil de distribuidor</h1>
+                            <h1 class="sd_profile_title mb-1">Perfil de cliente</h1>
                             <p class="sd_profile_subtitle mb-0">Puede guardar un borrador y completar la información cuando desee.</p>
                         </div>
                         <span t-attf-class="badge rounded-pill px-3 py-2 #{'text-bg-success' if profile_state == 'approved' else 'text-bg-warning' if profile_state in ('under_review', 'pending_approval') else 'text-bg-secondary'}">
@@ -132,11 +132,11 @@
         </t>
     </template>
 
-    <template id="distribution_profile_dropdown" inherit_id="portal.user_dropdown" name="Perfil distribuidor en menú">
+    <template id="distribution_profile_dropdown" inherit_id="portal.user_dropdown" name="Perfil de cliente en menú">
         <xpath expr="//div[@id='o_logout_divider']" position="before">
             <a t-if="request.website and request.website._dreyes_is_distribution_site()" href="/my/distributor-profile" role="menuitem" class="dropdown-item ps-3">
                 <t t-set="menu_profile" t-value="request.website._dreyes_current_profile(create=True)"/>
-                <i class="fa fa-fw fa-building-o me-1 small text-primary"/> Perfil de distribuidor
+                <i class="fa fa-fw fa-building-o me-1 small text-primary"/> Perfil de cliente
                 <span class="badge text-bg-secondary ms-1"><t t-esc="dict(menu_profile._fields['state'].selection).get(menu_profile.state)"/></span>
             </a>
         </xpath>
