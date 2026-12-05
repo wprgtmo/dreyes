@@ -12,6 +12,11 @@
                         class="btn-primary" groups="dreyes_dist.group_distribution_reviewer"/>
             </xpath>
             <xpath expr="//header/field[@name='state']" position="before">
+                <button name="action_approve_historical_import" type="object" string="Aprobar cliente histórico"
+                        groups="dreyes_dist.group_distribution_reviewer"
+                        invisible="not historical_import_source or state == 'approved' or not segment_id"
+                        confirm="Se aprobará este cliente importado sin exigir documentos fiscales. El motivo, responsable y fecha quedarán registrados."/>
+
                 <button name="action_send_to_review" type="object" string="Pasar a revisión"
                         groups="dreyes_dist.group_distribution_reviewer"
                         invisible="state == 'under_review'"
@@ -25,6 +30,14 @@
                 <attribute name="readonly">1</attribute>
             </xpath>
             <xpath expr="//group[field[@name='ein']]" position="before">
+                <group string="Importación y aprobación histórica" groups="dreyes_dist.group_distribution_reviewer" invisible="not historical_import_source">
+                    <field name="historical_import_source"/>
+                    <field name="historical_approval_reason"/>
+                    <field name="historical_approved_at"/>
+                    <field name="historical_approved_by_id"/>
+                    <field name="historical_import_data"/>
+                </group>
+
                 <group string="Datos del cliente">
                     <group>
                         <field name="contact_first_name"/>

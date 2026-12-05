@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_distribution_pipeline_kanban" model="ir.ui.view">
+        <field name="name">crm.lead.kanban.distribution.pipeline</field>
+        <field name="model">crm.lead</field>
+        <field name="inherit_id" ref="crm.crm_case_kanban_view_leads"/>
+        <field name="mode">primary</field>
+        <field name="arch" type="xml">
+            <xpath expr="//kanban" position="attributes">
+                <attribute name="quick_create">false</attribute>
+                <attribute name="on_create"/>
+                <attribute name="group_create">false</attribute>
+                <attribute name="group_delete">false</attribute>
+                <attribute name="groups_draggable">false</attribute>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_crm_lead_distribution_form" model="ir.ui.view">
+        <field name="name">crm.lead.form.distribution.pipeline</field>
+        <field name="model">crm.lead</field>
+        <field name="inherit_id" ref="crm.crm_lead_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet" position="inside">
+                <field name="dreyes_is_distribution" invisible="1"/>
+            </xpath>
+            <xpath expr="//field[@name='stage_id']" position="attributes">
+                <attribute name="domain">[('dreyes_company_id', '=', company_id)] if dreyes_is_distribution else ['|', ('team_ids', 'in', team_id), ('team_ids', '=', False)]</attribute>
+            </xpath>
+            <xpath expr="//button[@name='action_set_won_rainbowman']" position="attributes">
+                <attribute name="invisible" add="dreyes_is_distribution" separator=" or "/>
+            </xpath>
+            <xpath expr="//button[@name='%(crm.crm_lead_lost_action)d']" position="attributes">
+                <attribute name="invisible" add="dreyes_is_distribution" separator=" or "/>
+            </xpath>
+            <xpath expr="//sheet//h2" position="attributes">
+                <attribute name="invisible" add="dreyes_is_distribution" separator=" or "/>
+            </xpath>
+            <xpath expr="//field[@name='team_id']" position="attributes">
+                <attribute name="readonly" add="dreyes_is_distribution" separator=" or "/>
+            </xpath>
+            <xpath expr="//field[@name='partner_id']" position="attributes">
+                <attribute name="readonly" add="dreyes_is_distribution and id" separator=" or "/>
+            </xpath>
+            <xpath expr="//group[@name='opportunity_partner']" position="inside">
+                <field name="dreyes_website_id" groups="dreyes_dist.group_distribution_reviewer"
+                       invisible="not dreyes_is_distribution" required="dreyes_is_distribution"
+                       readonly="id" options="{'no_create': True}"
+                       domain="[('company_id','=',company_id),('signup_form_type','=','extended')]"/>
+            </xpath>
+            <xpath expr="//notebook" position="inside">
+<page name="dreyes_distribution_pipeline" string="Distribución" groups="dreyes_dist.group_distribution_reviewer" invisible="not dreyes_is_distribution">
+                    <div invisible="not dreyes_profile_id">
+                        <group>
+                            <group string="Expediente">
+                                <field name="dreyes_profile_id" string="Expediente" readonly="1" options="{'no_create': True}" />
+                                <field name="dist_company_id" string="Compañía" readonly="1" />
+                                <field name="dist_website_id" string="Sitio web" readonly="1" />
+                                <field name="dist_legal_business_name" string="Nombre legal" />
+                                <field name="dist_first_name" string="Nombre del contacto" />
+                                <field name="dist_last_name" string="Apellido del contacto" />
+                            </group>
+                            <group string="Estado y precios">
+                                <field name="dist_state" string="Estado" widget="badge" readonly="1" />
+                                <field name="dist_segment_id" string="Segmento de mercado" domain="[('company_id', '=', dist_company_id), ('active', '=', True)]" options="{'no_create': True}" />
+                                <field name="dist_pricelist_id" string="Lista de precios" readonly="1" />
+                                <field name="dist_is_complete" string="Datos completos" readonly="1" />
+                                <field name="dist_can_purchase" string="Compra habilitada" readonly="1" />
+                            </group>
+                        </group>
+                        <div class="d-flex flex-wrap gap-2 mb-3">
+                            <button name="action_dist_review" type="object" string="Pasar a revisión" invisible="dist_state == 'under_review'" confirm="Se suspenderá la compra hasta aprobar nuevamente el expediente." />
+                            <button name="action_dist_mark_reviewed" type="object" string="Marcar revisado" class="btn-primary" invisible="dist_state != 'under_review'" />
+                            <button name="action_dist_approve" type="object" string="Aprobar" class="btn-primary" invisible="dist_state != 'pending_approval'" />
+                            <button name="action_dist_correct" type="object" string="Solicitar correcciones" invisible="dist_state not in ('under_review', 'pending_approval', 'approved')" confirm="Se suspenderá el acceso de compra del cliente." />
+                            <button name="action_dist_reset" type="object" string="Volver a sin perfil" invisible="dist_state == 'no_profile'" confirm="Se reiniciará la revisión y se suspenderá la compra, conservando datos y documentos." />
+                            <button name="action_dist_followup" type="object" string="Seguimiento del expediente" />
+                        </div>
+                        <group string="Información fiscal">
+                            <group>
+                                <field name="dist_ein" string="EIN" />
+                                <field name="dist_tax_permit_number" string="Número de permiso de Texas" />
+                            </group>
+                            <group>
+                                <field name="dist_tax_permit_filename" invisible="1" />
+                                <field name="dist_tax_permit_file" string="Permiso vigente" filename="dist_tax_permit_filename" readonly="1" />
+                                <button name="action_dist_upload" type="object" string="Subir / reemplazar permiso fiscal" />
+                            </group>
+                        </group>
+                        <group string="Correcciones">
+                            <field name="dist_correction_reason" string="Motivo de las correcciones" />
+                        </group>
+                        <group string="Historial de permisos">
+                            <field name="dist_permit_ids" nolabel="1" readonly="1">
+                                <list create="false" edit="false" delete="false">
+                                    <field name="filename" /><field name="mimetype" />
+                                    <field name="uploaded_at" /><field name="uploaded_by_id" />
+                                </list>
+                            </field>
+                        </group>
+                        <group string="Auditoría">
+                            <group>
+                                <field name="dist_submitted_at" string="Enviado" />
+                                <field name="dist_submitted_by_id" string="Enviado por" />
+                                <field name="dist_reviewed_at" string="Revisado" />
+                                <field name="dist_reviewed_by_id" string="Revisado por" />
+                            </group>
+                            <group>
+                                <field name="dist_approved_at" string="Aprobado" />
+                                <field name="dist_approved_by_id" string="Aprobado por" />
+                            </group>
+                        </group>
+                        <group string="Aprobación histórica" invisible="not dist_historical_import_source">
+                            <field name="dist_historical_import_source" string="Origen" />
+                            <field name="dist_historical_approval_reason" string="Motivo" />
+                            <field name="dist_historical_approved_at" string="Fecha" />
+                            <field name="dist_historical_approved_by_id" string="Responsable" />
+                            <button name="action_dist_historical" type="object" string="Aprobar cliente histórico" invisible="dist_state == 'approved' or not dist_segment_id" confirm="Se aprobará este cliente histórico sin exigir documentos fiscales, registrando motivo, responsable y fecha." />
+                            <field name="dist_historical_import_data" string="Datos originales privados" />
+                        </group>
+                    <group string="Dirección del cliente"><field name="dist_street" string="Dirección" /><field name="dist_street2" string="Dirección adicional" /><field name="dist_city" string="Ciudad" /><field name="dist_state_id" string="Estado/Provincia" /><field name="dist_zip" string="Código postal" /><field name="dist_country_id" string="País" /></group></div>
+                </page>
+            
+            </xpath>
+        </field>
+    </record>
+    <record id="view_partner_distribution_registration_site" model="ir.ui.view">
+        <field name="name">res.partner.distribution.registration.site</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="dreyes_dist_clients.view_partner_distribution_crm"/>
+        <field name="arch" type="xml">
+            <xpath expr="//page[@name='dreyes_distribution']" position="inside">
+                <field name="dreyes_registration_website_id" groups="dreyes_dist.group_distribution_reviewer"
+                       invisible="id or not context.get('dreyes_distribution_customer')"
+                       required="not id and context.get('dreyes_distribution_customer')"
+                       domain="[('company_id','=',company_id),('signup_form_type','=','extended')]"
+                       options="{'no_create': True}"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="action_native_crm_distribution_customers" model="ir.actions.server">
+        <field name="name">Customers</field>
+        <field name="model_id" ref="base.model_res_partner"/>
+        <field name="state">code</field>
+        <field name="code">action = model.action_dreyes_crm_customers()</field>
+    </record>
+    <record id="crm.res_partner_menu_customer" model="ir.ui.menu">
+        <field name="action" ref="action_native_crm_distribution_customers"/>
+    </record>
+</odoo>

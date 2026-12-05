@@ -7,14 +7,13 @@ from odoo.tests import TransactionCase, tagged
 
 @tagged("post_install", "-at_install")
 class TestDistributionClientsApplication(TransactionCase):
-    def test_root_menu_uses_application_icon(self):
-        menu = self.env.ref(
-            "dreyes_dist_clients.menu_distribution_clients_root"
-        )
-        self.assertEqual(
-            menu.web_icon,
-            "dreyes_dist_clients,static/description/icon.png",
-        )
+    def test_distribution_is_inside_crm_without_standalone_icon(self):
+        menu = self.env.ref('dreyes_dist_clients.menu_distribution_clients_root')
+        self.assertEqual(menu.parent_id, self.env.ref('crm.crm_menu_config'))
+        self.assertFalse(menu.web_icon)
+        self.assertFalse(self.env.ref('dreyes_dist.menu_dreyes_distribution').active)
+        self.assertIn(self.env.ref('dreyes_dist.group_distribution_reviewer'),
+                      self.env.ref('crm.crm_menu_root').group_ids)
 
     def test_main_action_contains_all_requested_views(self):
         action = self.env.ref("dreyes_dist_clients.action_distribution_clients_all")

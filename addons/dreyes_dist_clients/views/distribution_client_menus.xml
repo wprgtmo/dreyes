@@ -1,12 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <menuitem id="menu_distribution_clients_root"
-              name="Clientes distribuidores"
-              sequence="45"
-              groups="dreyes_dist.group_distribution_reviewer"
-              web_icon="dreyes_dist_clients,static/description/icon.png"/>
-    <menuitem id="menu_distribution_clients_pending" name="Solicitudes pendientes" parent="menu_distribution_clients_root" action="action_distribution_clients_pending" sequence="10"/>
-    <menuitem id="menu_distribution_clients_all" name="Todos los perfiles" parent="menu_distribution_clients_root" action="action_distribution_clients_all" sequence="20"/>
+    <!-- Keep old action/XML IDs for bookmarks; CRM is the sole menu entry point. -->
+    <record id="dreyes_dist.menu_dreyes_distribution" model="ir.ui.menu">
+        <field name="active" eval="False"/>
+    </record>
+    <!-- Reviewers can enter this CRM area without receiving opportunity permissions. -->
+    <record id="crm.crm_menu_root" model="ir.ui.menu">
+        <field name="group_ids" eval="[(4, ref('dreyes_dist.group_distribution_reviewer'))]"/>
+    </record>
+    <record id="menu_distribution_clients_root" model="ir.ui.menu">
+        <field name="name">Distribución</field>
+        <field name="parent_id" ref="crm.crm_menu_config"/>
+        <field name="sequence">45</field>
+        <field name="web_icon" eval="False"/>
+        <field name="group_ids" eval="[(4, ref('dreyes_dist.group_distribution_reviewer'))]"/>
+    </record>
+    <menuitem id="menu_distribution_clients_pending" name="Solicitudes pendientes" parent="menu_distribution_clients_root" action="action_crm_distribution_pending" sequence="10"/>
+    <menuitem id="menu_distribution_clients_all" name="Clientes distribuidores" parent="menu_distribution_clients_root" action="action_crm_distribution_customers" sequence="20"/>
     <menuitem id="menu_distribution_clients_segments" name="Segmentos de mercado" parent="menu_distribution_clients_root" action="dreyes_dist.action_dreyes_market_segments" sequence="30"/>
     <menuitem id="menu_distribution_clients_analysis" name="Análisis" parent="menu_distribution_clients_root" action="action_distribution_clients_analysis" sequence="40"/>
+    <record id="crm.crm_menu_config" model="ir.ui.menu">
+        <field name="group_ids" eval="[(4, ref('dreyes_dist.group_distribution_reviewer'))]"/>
+    </record>
+    <record id="menu_distribution_clients_all" model="ir.ui.menu"><field name="active" eval="False"/></record>
+    <record id="menu_distribution_clients_pending" model="ir.ui.menu"><field name="active" eval="False"/></record>
 </odoo>

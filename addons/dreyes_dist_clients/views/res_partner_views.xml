@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_partner_distribution_crm" model="ir.ui.view">
+        <field name="name">res.partner.form.distribution.crm</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="base.view_partner_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//notebook" position="inside">
+                <page name="dreyes_distribution" string="Distribución" groups="dreyes_dist.group_distribution_reviewer">
+                    <field name="distribution_has_profile" invisible="1"/>
+                    <field name="distribution_available" invisible="1"/>
+                    <div invisible="distribution_has_profile" class="mb-3">
+                        <p>Este cliente no tiene expediente de distribución en la compañía activa.</p>
+                        <button name="action_create_distribution_profile" type="object" string="Crear expediente de distribución"
+                                class="btn-primary" invisible="not id or not distribution_available"/>
+                        <p class="text-muted" invisible="distribution_available">Seleccione una compañía con un sitio de distribución habilitado.</p>
+                    </div>
+                    <div invisible="not distribution_has_profile">
+                        <group>
+                            <group string="Expediente">
+                                <field name="distribution_profile_id" string="Expediente" readonly="1" options="{'no_create': True}"/>
+                                <field name="distribution_company_id" string="Compañía" readonly="1"/>
+                                <field name="distribution_website_id" string="Sitio web" readonly="1"/>
+                                <field name="distribution_legal_business_name" string="Nombre legal"/>
+                                <field name="first_name" string="Nombre del contacto"/>
+                                <field name="last_name" string="Apellido del contacto"/>
+                            </group>
+                            <group string="Estado y precios">
+                                <field name="distribution_state" string="Estado" widget="badge" readonly="1"/>
+                                <field name="distribution_segment_id" string="Segmento de mercado"
+                                       domain="[('company_id', '=', distribution_company_id), ('active', '=', True)]"
+                                       options="{'no_create': True}"/>
+                                <field name="distribution_pricelist_id" string="Lista de precios" readonly="1"/>
+                                <field name="distribution_is_complete" string="Datos completos" readonly="1"/>
+                                <field name="distribution_can_purchase" string="Compra habilitada" readonly="1"/>
+                            </group>
+                        </group>
+                        <div class="d-flex flex-wrap gap-2 mb-3">
+                            <button name="action_distribution_send_to_review" type="object" string="Pasar a revisión"
+                                    invisible="distribution_state == 'under_review'"
+                                    confirm="Se suspenderá la compra hasta aprobar nuevamente el expediente."/>
+                            <button name="action_distribution_mark_reviewed" type="object" string="Marcar revisado"
+                                    class="btn-primary" invisible="distribution_state != 'under_review'"/>
+                            <button name="action_distribution_approve" type="object" string="Aprobar"
+                                    class="btn-primary" invisible="distribution_state != 'pending_approval'"/>
+                            <button name="action_distribution_request_corrections" type="object" string="Solicitar correcciones"
+                                    invisible="distribution_state not in ('under_review', 'pending_approval', 'approved')"
+                                    confirm="Se suspenderá el acceso de compra del cliente."/>
+                            <button name="action_distribution_reset" type="object" string="Volver a sin perfil"
+                                    invisible="distribution_state == 'no_profile'"
+                                    confirm="Se reiniciará la revisión y se suspenderá la compra, conservando datos y documentos."/>
+                            <button name="action_distribution_open_profile" type="object" string="Seguimiento del expediente"/>
+                        </div>
+                        <group string="Información fiscal">
+                            <group>
+                                <field name="distribution_ein" string="EIN"/>
+                                <field name="distribution_tax_permit_number" string="Número de permiso de Texas"/>
+                            </group>
+                            <group>
+                                <field name="distribution_tax_permit_filename" invisible="1"/>
+                                <field name="distribution_tax_permit_file" string="Permiso vigente" filename="distribution_tax_permit_filename" readonly="1"/>
+                                <button name="action_distribution_upload_permit" type="object" string="Subir / reemplazar permiso fiscal"/>
+                            </group>
+                        </group>
+                        <group string="Correcciones">
+                            <field name="distribution_correction_reason" string="Motivo de las correcciones"/>
+                        </group>
+                        <group string="Historial de permisos">
+                            <field name="distribution_permit_ids" nolabel="1" readonly="1">
+                                <list create="false" edit="false" delete="false">
+                                    <field name="filename"/><field name="mimetype"/>
+                                    <field name="uploaded_at"/><field name="uploaded_by_id"/>
+                                </list>
+                            </field>
+                        </group>
+                        <group string="Auditoría">
+                            <group>
+                                <field name="distribution_submitted_at" string="Enviado"/>
+                                <field name="distribution_submitted_by_id" string="Enviado por"/>
+                                <field name="distribution_reviewed_at" string="Revisado"/>
+                                <field name="distribution_reviewed_by_id" string="Revisado por"/>
+                            </group>
+                            <group>
+                                <field name="distribution_approved_at" string="Aprobado"/>
+                                <field name="distribution_approved_by_id" string="Aprobado por"/>
+                            </group>
+                        </group>
+                        <group string="Aprobación histórica" invisible="not distribution_historical_import_source">
+                            <field name="distribution_historical_import_source" string="Origen"/>
+                            <field name="distribution_historical_approval_reason" string="Motivo"/>
+                            <field name="distribution_historical_approved_at" string="Fecha"/>
+                            <field name="distribution_historical_approved_by_id" string="Responsable"/>
+                            <button name="action_distribution_approve_historical" type="object" string="Aprobar cliente histórico"
+                                    invisible="distribution_state == 'approved' or not distribution_segment_id"
+                                    confirm="Se aprobará este cliente histórico sin exigir documentos fiscales, registrando motivo, responsable y fecha."/>
+                            <field name="distribution_historical_import_data" string="Datos originales privados"/>
+                        </group>
+                    </div>
+                </page>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_partner_distribution_search" model="ir.ui.view">
+        <field name="name">res.partner.search.distribution.crm</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="base.view_res_partner_filter"/>
+        <field name="arch" type="xml">
+            <xpath expr="//search" position="inside">
+                <separator groups="dreyes_dist.group_distribution_reviewer"/>
+                <field name="distribution_segment_id" string="Segmento de distribución" groups="dreyes_dist.group_distribution_reviewer"/>
+                <filter name="distribution_customers" string="Clientes distribuidores" domain="[('distribution_has_profile', '=', True)]" groups="dreyes_dist.group_distribution_reviewer"/>
+                <filter name="distribution_no_profile" string="Distribución: sin perfil" domain="[('distribution_state', '=', 'no_profile')]" groups="dreyes_dist.group_distribution_reviewer"/>
+                <filter name="distribution_under_review" string="Distribución: en revisión" domain="[('distribution_state', '=', 'under_review')]" groups="dreyes_dist.group_distribution_reviewer"/>
+                <filter name="distribution_pending_approval" string="Distribución: pendiente de aprobación" domain="[('distribution_state', '=', 'pending_approval')]" groups="dreyes_dist.group_distribution_reviewer"/>
+                <filter name="distribution_approved" string="Distribución: aprobados" domain="[('distribution_state', '=', 'approved')]" groups="dreyes_dist.group_distribution_reviewer"/>
+                <filter name="distribution_missing_segment" string="Distribución: sin segmento" domain="[('distribution_has_profile', '=', True), ('distribution_segment_id', '=', False)]" groups="dreyes_dist.group_distribution_reviewer"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="action_crm_distribution_customers" model="ir.actions.act_window">
+        <field name="name">Clientes distribuidores</field>
+        <field name="res_model">res.partner</field>
+        <field name="view_mode">kanban,list,form,activity</field>
+        <field name="search_view_id" ref="base.view_res_partner_filter"/>
+        <field name="domain">[('distribution_has_profile', '=', True), ('parent_id', '=', False)]</field>
+        <field name="context">{'res_partner_search_mode': 'customer', 'default_is_company': True}</field>
+    </record>
+    <record id="action_crm_distribution_pending" model="ir.actions.act_window">
+        <field name="name">Solicitudes pendientes</field>
+        <field name="res_model">res.partner</field>
+        <field name="view_mode">kanban,list,form,activity</field>
+        <field name="search_view_id" ref="base.view_res_partner_filter"/>
+        <field name="domain">[('distribution_state', 'in', ('under_review', 'pending_approval')), ('parent_id', '=', False)]</field>
+        <field name="context">{'res_partner_search_mode': 'customer', 'default_is_company': True}</field>
+    </record>
+    <record id="view_distribution_profile_create" model="ir.ui.view">
+        <field name="name">dreyes.distributor.profile.create.form</field>
+        <field name="model">dreyes.distributor.profile.create</field>
+        <field name="arch" type="xml">
+            <form string="Crear expediente de distribución">
+                <group>
+                    <field name="partner_id"/>
+                    <field name="company_id"/>
+                    <field name="available_website_ids" invisible="1"/>
+                    <field name="website_id" options="{'no_create': True}"/>
+                </group>
+                <footer>
+                    <button name="action_create_profile" type="object" string="Crear expediente" class="btn-primary"/>
+                    <button special="cancel" string="Cancelar"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

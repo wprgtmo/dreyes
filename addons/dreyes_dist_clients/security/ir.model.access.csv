@@ -1,2 +1,5 @@
 id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
 access_distribution_permit_upload_reviewer,Tax permit upload reviewer,model_dreyes_distributor_permit_upload,dreyes_dist.group_distribution_reviewer,1,1,1,1
+access_distribution_profile_create_reviewer,Distribution profile create reviewer,model_dreyes_distributor_profile_create,dreyes_dist.group_distribution_reviewer,1,1,1,1
+access_distribution_crm_partner_reviewer,Distribution CRM contacts reviewer,base.model_res_partner,dreyes_dist.group_distribution_reviewer,1,1,1,0
+access_distribution_pipeline_reviewer,Distribution CRM pipeline reviewer,crm.model_crm_lead,dreyes_dist.group_distribution_reviewer,1,1,1,0
