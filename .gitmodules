@@ -2,3 +2,7 @@
 	path = addons/oca/web
 	url = https://github.com/OCA/web.git
 	branch = 19.0
+[submodule "addons/integrations"]
+	path = addons/integrations
+	url = https://github.com/wprgtmo/odoo-integrations.git
+	branch = 19.0
