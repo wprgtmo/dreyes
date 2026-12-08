@@ -21,12 +21,17 @@ Los módulos locales están en `addons/`, siguiendo la estructura de OCA.
 | `dreyes_dist` | Registro, revisión y aprobación de distribuidores |
 | `dreyes_dist_clients` | Gestión administrativa de distribuidores |
 | `dreyes_product_pricing` | Consulta y edición de precios por producto y lista |
-| `dreyes_clover_sync` | Integración de catálogo, inventario y pedidos con Clover |
 | `pwa_badge` | Contadores e iconos de la aplicación PWA |
 
 OCA Web se incorpora como submódulo en `addons/oca/web`, en su rama `19.0` y fijado
 al commit probado `884c09e3ed1b0b8d651e9827b84d3d77a7d98ff4`.
 Se utilizan `web_responsive` y `web_pwa_customize`.
+
+Las integraciones reutilizables viven en el repositorio privado
+[`wprgtmo/odoo-integrations`](https://github.com/wprgtmo/odoo-integrations), incorporado como
+submódulo en `addons/integrations` (rama `19.0`). De ahí se usa `clover_sync`, la integración
+de catálogo, inventario y pedidos con Clover (antes `dreyes_clover_sync`). `addons_path` debe
+incluir `/mnt/addons/integrations`, y clonarlo requiere acceso al repositorio privado.
 
 ## Clonar
 
@@ -73,7 +78,7 @@ Si no se va a restaurar un respaldo, inicializar una base vacía e instalar los 
 
 ```bash
 docker compose stop web
-docker compose run --rm web odoo -d dreyes19_websites -i dreyes_portal,dreyes_client,dreyes_dist,dreyes_dist_clients,dreyes_product_pricing,dreyes_clover_sync,pwa_badge,web_responsive,web_pwa_customize --without-demo --stop-after-init
+docker compose run --rm web odoo -d dreyes19_websites -i dreyes_portal,dreyes_client,dreyes_dist,dreyes_dist_clients,dreyes_product_pricing,clover_sync,pwa_badge,web_responsive,web_pwa_customize --without-demo --stop-after-init
 docker compose up -d web
 ```
 
