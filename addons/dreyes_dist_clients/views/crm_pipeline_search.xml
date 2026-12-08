@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- A primary inherited search view keeps the ordinary CRM unchanged. -->
+    <record id="view_distribution_pipeline_search" model="ir.ui.view">
+        <field name="name">crm.lead.search.distribution.panel</field>
+        <field name="model">crm.lead</field>
+        <field name="inherit_id" ref="crm.view_crm_case_opportunities_filter"/>
+        <field name="mode">primary</field>
+        <field name="arch" type="xml">
+            <xpath expr="//search" position="inside">
+                <separator groups="dreyes_dist.group_distribution_reviewer"/>
+                <filter name="dreyes_missing_segment" string="Sin segmento de mercado"
+                        domain="[('dist_segment_id', '=', False)]" groups="dreyes_dist.group_distribution_reviewer"/>
+                <filter name="dreyes_missing_pricelist" string="Sin lista de precios"
+                        domain="[('dist_pricelist_id', '=', False)]" groups="dreyes_dist.group_distribution_reviewer"/>
+                <searchpanel view_types="kanban,list" groups="dreyes_dist.group_distribution_reviewer">
+                    <field name="stage_id" string="Etapas del pipeline" select="multi" icon="fa-columns"
+                           enable_counters="1" expand="1"
+                           domain="[('dreyes_company_id', '=', context.get('default_company_id'))]"/>
+                    <field name="dist_segment_id" string="Segmentos de mercado" select="multi" icon="fa-tags" enable_counters="1"/>
+                    <field name="dist_pricelist_id" string="Listas de precios" select="multi" icon="fa-money" enable_counters="1"/>
+                    <field name="dist_purchase_status" string="Compra" select="multi" icon="fa-shopping-cart" enable_counters="1" expand="1"/>
+                    <field name="user_id" string="Responsables" select="multi" icon="fa-user" enable_counters="1"/>
+                    <field name="dist_state_id" string="Estado / Provincia" select="multi" icon="fa-map-marker" enable_counters="1"/>
+                </searchpanel>
+            </xpath>
+        </field>
+    </record>
+</odoo>

@@ -1,0 +1,265 @@
+"""Company-aware distribution management on the native CRM customer form."""
+from odoo import _, api, fields, models
+from odoo.exceptions import AccessError, UserError
+from odoo.fields import Domain
+
+REVIEWER = 'dreyes_dist.group_distribution_reviewer'
+EDITABLE = {
+    'distribution_legal_business_name', 'distribution_segment_id', 'distribution_ein',
+    'distribution_tax_permit_number', 'distribution_correction_reason',
+    'distribution_historical_approval_reason',
+}
+
+
+def _profile_field(field_type, path, **kwargs):
+    # Invalidation must follow stored relations, not the computed company pointer.
+    return field_type(
+        related='distribution_profile_id.' + path,
+        depends=['distribution_profile_id', 'commercial_partner_id.distribution_profile_ids.' + path],
+        depends_context=['company', 'uid'], compute_sudo=False, groups=REVIEWER, **kwargs)
+
+
+class ResPartner(models.Model):
+    _inherit = 'res.partner'
+
+    distribution_profile_ids = fields.One2many('dreyes.distributor.profile', 'partner_id', groups=REVIEWER)
+    distribution_profile_id = fields.Many2one(
+        'dreyes.distributor.profile', compute='_compute_distribution_profile', compute_sudo=False, groups=REVIEWER, search='_search_distribution_profile')
+    distribution_has_profile = fields.Boolean(
+        compute='_compute_distribution_profile', search='_search_distribution_has_profile', groups=REVIEWER)
+    distribution_available = fields.Boolean(compute='_compute_distribution_profile', groups=REVIEWER)
+    distribution_company_id = _profile_field(fields.Many2one, 'company_id')
+    distribution_website_id = _profile_field(fields.Many2one, 'website_id')
+    distribution_state = _profile_field(fields.Selection, 'state', search='_search_distribution_state')
+    distribution_segment_id = _profile_field(fields.Many2one, 'segment_id', readonly=False, search='_search_distribution_segment')
+    distribution_pricelist_id = _profile_field(fields.Many2one, 'segment_id.pricelist_id')
+    distribution_legal_business_name = _profile_field(fields.Char, 'legal_business_name', readonly=False)
+    distribution_ein = _profile_field(fields.Char, 'ein', readonly=False)
+    distribution_tax_permit_number = _profile_field(fields.Char, 'tax_permit_number', readonly=False)
+    distribution_correction_reason = _profile_field(fields.Text, 'correction_reason', readonly=False)
+    distribution_can_purchase = _profile_field(fields.Boolean, 'can_purchase')
+    distribution_is_complete = _profile_field(fields.Boolean, 'is_complete')
+    distribution_tax_permit_file = _profile_field(fields.Binary, 'tax_permit_file')
+    distribution_tax_permit_filename = _profile_field(fields.Char, 'tax_permit_filename')
+    distribution_permit_ids = _profile_field(fields.One2many, 'permit_ids')
+    distribution_historical_import_source = _profile_field(fields.Char, 'historical_import_source')
+    distribution_historical_import_data = _profile_field(fields.Text, 'historical_import_data')
+    distribution_historical_approval_reason = _profile_field(fields.Text, 'historical_approval_reason', readonly=False)
+    distribution_historical_approved_at = _profile_field(fields.Datetime, 'historical_approved_at')
+    distribution_historical_approved_by_id = _profile_field(fields.Many2one, 'historical_approved_by_id')
+    distribution_submitted_at = _profile_field(fields.Datetime, 'submitted_at')
+    distribution_submitted_by_id = _profile_field(fields.Many2one, 'submitted_by_id')
+    distribution_reviewed_at = _profile_field(fields.Datetime, 'reviewed_at')
+    distribution_reviewed_by_id = _profile_field(fields.Many2one, 'reviewed_by_id')
+    distribution_approved_at = _profile_field(fields.Datetime, 'approved_at')
+    distribution_approved_by_id = _profile_field(fields.Many2one, 'approved_by_id')
+
+    def _check_distribution_reviewer(self):
+        if not self.env.user.has_group(REVIEWER):
+            raise AccessError(_('Sólo los revisores pueden gestionar la distribución.'))
+
+    @api.model
+    def _distribution_websites(self):
+        self._check_distribution_reviewer()
+        return self.env['website'].search([('company_id', '=', self.env.company.id)]).filtered(
+            lambda site: site._dreyes_is_distribution_site())
+
+    @api.depends('commercial_partner_id', 'commercial_partner_id.company_id',
+                 'commercial_partner_id.distribution_profile_ids',
+                 'commercial_partner_id.distribution_profile_ids.company_id')
+    @api.depends_context('company', 'uid')
+    def _compute_distribution_profile(self):
+        self._check_distribution_reviewer()
+        profiles = self.env['dreyes.distributor.profile'].search([
+            ('company_id', '=', self.env.company.id),
+            ('partner_id', 'in', self.commercial_partner_id.ids),
+        ])
+        by_partner = {p.partner_id.id: p for p in profiles}
+        available = bool(self._distribution_websites())
+        for partner in self:
+            profile = by_partner.get(partner.commercial_partner_id.id)
+            partner.distribution_profile_id = profile
+            partner.distribution_has_profile = bool(profile)
+            partner.distribution_available = available and (
+                not partner.commercial_partner_id.company_id
+                or partner.commercial_partner_id.company_id == self.env.company)
+
+    @api.model
+    def _distribution_search_partners(self, profile_domain, *, exclude=False):
+        self._check_distribution_reviewer()
+        profiles = self.env['dreyes.distributor.profile'].search(
+            Domain('company_id', '=', self.env.company.id) & Domain(profile_domain))
+        return Domain('commercial_partner_id', 'not in' if exclude else 'in', profiles.partner_id.ids)
+
+    @api.model
+    def _search_distribution_profile(self, operator, value):
+        if operator in ('any', 'any!', 'not any', 'not any!'):
+            matched = self._distribution_search_partners(value)
+            return ~matched if operator.startswith('not ') else matched
+        return self._search_distribution_value('id', operator, value)
+
+    @api.model
+    def _search_distribution_has_profile(self, operator, value):
+        if operator not in ('=', '!=', 'in', 'not in'):
+            raise UserError(_('Operador de búsqueda no admitido para expedientes.'))
+        values = set(value) if operator in ('in', 'not in') else {value}
+        self._check_distribution_reviewer()
+        negate = operator in ('!=', 'not in')
+        if not values:
+            return Domain.TRUE if negate else Domain.FALSE
+        if values == {False, True}:
+            return Domain.FALSE if negate else Domain.TRUE
+        positive = bool(next(iter(values))) != negate
+        return self._distribution_search_partners([], exclude=not positive)
+
+    @api.model
+    def _search_distribution_value(self, field, operator, value):
+        if operator not in ('=', '!=', 'in', 'not in'):
+            raise UserError(_('Operador de búsqueda no admitido para distribución.'))
+        domain = self._distribution_search_partners([(field, operator, value)])
+        missing_matches = (
+            (operator == '=' and value is False)
+            or (operator == '!=' and value is not False)
+            or (operator == 'in' and False in value)
+            or (operator == 'not in' and False not in value)
+        )
+        if missing_matches:
+            domain |= self._distribution_search_partners([], exclude=True)
+        return domain
+
+    @api.model
+    def _search_distribution_state(self, operator, value):
+        return self._search_distribution_value('state', operator, value)
+
+    @api.model
+    def _search_distribution_segment(self, operator, value):
+        return self._search_distribution_value('segment_id', operator, value)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any(any(key.startswith('distribution_') for key in vals) for vals in vals_list):
+            self._check_distribution_reviewer()
+            raise UserError(_('Guarde primero el contacto y cree su expediente de distribución.'))
+        return super().create(vals_list)
+
+    def write(self, values):
+        projected = {key for key in values if key.startswith('distribution_')}
+        if projected:
+            self._check_distribution_reviewer()
+            if projected - EDITABLE:
+                raise AccessError(_('El estado y la auditoría sólo se modifican mediante las acciones del expediente.'))
+            for partner in self:
+                partner._distribution_current_profile().check_access('write')
+        return super().write(values)
+
+    def _distribution_current_profile(self):
+        self.ensure_one()
+        self._check_distribution_reviewer()
+        self.check_access('read')
+        profile = self.distribution_profile_id
+        if not profile:
+            raise UserError(_('El cliente no tiene expediente en la compañía activa.'))
+        profile.check_access('write')
+        return profile
+
+    def _distribution_reload(self):
+        return {'type': 'ir.actions.client', 'tag': 'reload'}
+
+    def _distribution_run_action(self, method):
+        getattr(self._distribution_current_profile(), method)()
+        return self._distribution_reload()
+
+    def action_distribution_send_to_review(self):
+        return self._distribution_run_action('action_send_to_review')
+
+    def action_distribution_mark_reviewed(self):
+        return self._distribution_run_action('action_mark_reviewed')
+
+    def action_distribution_approve(self):
+        return self._distribution_run_action('action_approve')
+
+    def action_distribution_request_corrections(self):
+        return self._distribution_run_action('action_request_corrections')
+
+    def action_distribution_reset(self):
+        return self._distribution_run_action('action_reset_profile')
+
+    def action_distribution_approve_historical(self):
+        return self._distribution_run_action('action_approve_historical_import')
+
+    def action_distribution_upload_permit(self):
+        return self._distribution_current_profile().action_upload_tax_permit()
+
+    def action_distribution_open_profile(self):
+        profile = self._distribution_current_profile()
+        return {
+            'type': 'ir.actions.act_window', 'name': _('Expediente de distribución'),
+            'res_model': profile._name, 'res_id': profile.id, 'view_mode': 'form',
+            'views': [(self.env.ref('dreyes_dist.view_dreyes_distributor_profile_form').id, 'form')],
+            'target': 'new',
+        }
+
+    def _create_distribution_profile(self, website):
+        self.ensure_one()
+        self._check_distribution_reviewer()
+        partner = self.commercial_partner_id
+        partner.check_access('write')
+        if partner.company_id and partner.company_id != self.env.company:
+            raise UserError(_('Seleccione la compañía del cliente antes de crear el expediente.'))
+        if website not in self._distribution_websites():
+            raise UserError(_('Seleccione un sitio de distribución de la compañía activa.'))
+        # Serialize simultaneous requests and preserve the existing partner/company constraint.
+        self.env.cr.execute('SELECT id FROM res_partner WHERE id = %s FOR UPDATE', [partner.id])
+        Profile = self.env['dreyes.distributor.profile']
+        profile = Profile.search([('partner_id', '=', partner.id), ('company_id', '=', self.env.company.id)], limit=1)
+        if not profile:
+            profile = Profile.with_context(tracking_disable=True, mail_create_nosubscribe=True).create({
+                'partner_id': partner.id, 'company_id': self.env.company.id,
+                'website_id': website.id, 'legal_business_name': partner.name,
+            })
+        self.invalidate_recordset(['distribution_profile_id', 'distribution_has_profile'])
+        return profile
+
+    def action_create_distribution_profile(self):
+        self.ensure_one()
+        self._check_distribution_reviewer()
+        self.check_access('write')
+        if self.distribution_profile_id:
+            return self._distribution_reload()
+        websites = self._distribution_websites()
+        if not websites:
+            raise UserError(_('La compañía activa no tiene sitios de distribución.'))
+        if len(websites) == 1:
+            self._create_distribution_profile(websites)
+            return self._distribution_reload()
+        return {
+            'type': 'ir.actions.act_window', 'name': _('Crear expediente de distribución'),
+            'res_model': 'dreyes.distributor.profile.create', 'view_mode': 'form', 'target': 'new',
+            'context': dict(self.env.context, default_partner_id=self.id, default_company_id=self.env.company.id),
+        }
+
+
+class DistributionProfileCreate(models.TransientModel):
+    _name = 'dreyes.distributor.profile.create'
+    _description = 'Crear expediente de distribución desde CRM'
+
+    partner_id = fields.Many2one('res.partner', required=True, readonly=True)
+    company_id = fields.Many2one('res.company', required=True, readonly=True, default=lambda self: self.env.company)
+    available_website_ids = fields.Many2many('website', compute='_compute_websites')
+    website_id = fields.Many2one('website', required=True, domain="[('id', 'in', available_website_ids)]")
+
+    @api.depends('company_id')
+    @api.depends_context('company', 'uid')
+    def _compute_websites(self):
+        sites = self.env['res.partner']._distribution_websites()
+        for wizard in self:
+            wizard.available_website_ids = sites if wizard.company_id == self.env.company else self.env['website']
+
+    def action_create_profile(self):
+        self.ensure_one()
+        self.env['res.partner']._check_distribution_reviewer()
+        self.check_access('write')
+        if self.company_id != self.env.company:
+            raise UserError(_('La compañía debe coincidir con la compañía activa.'))
+        self.partner_id._create_distribution_profile(self.website_id)
+        return self.partner_id._distribution_reload()
