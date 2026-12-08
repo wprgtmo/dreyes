@@ -12,6 +12,18 @@ from requests import HTTPError
 
 _logger = logging.getLogger(__name__)
 
+# Prefijos de objectId documentados en https://docs.clover.com/dev/docs/webhooks
+# I=item, IC=categoría, IG=grupo de modificadores, IM=modificador, O=pedido, P=pago.
+# Los demás (A, C, CA, E, M, SH) no afectan a la sincronización y se ignoran.
+WEBHOOK_ROUTES = {
+    "I": ("item_changed", "item"),
+    "IC": ("catalog_pull", "category"),
+    "IG": ("catalog_pull", "modifier_group"),
+    "IM": ("catalog_pull", "modifier"),
+    "O": ("order_changed", "order"),
+    "P": ("payment_changed", "payment"),
+}
+
 
 class CloverSyncEvent(models.Model):
     _name = "clover.sync.event"
@@ -39,6 +51,18 @@ class CloverSyncEvent(models.Model):
     last_error = fields.Text()
 
     _event_dedupe_unique = models.Constraint('unique(connector_id, dedupe_key)', 'El evento Clover ya fue recibido.')
+
+    @api.model
+    def webhook_route(self, object_code, action):
+        """Devuelve (event_type, object_type) para un update de webhook, o None si se ignora."""
+        route = WEBHOOK_ROUTES.get(object_code)
+        if not route:
+            return None
+        if object_code == "I" and action == "DELETE":
+            return ("item_deleted", "item")
+        if object_code == "P" and action == "DELETE":
+            return None
+        return route
 
     @api.model
     def enqueue(self, connector, direction, event_type, object_type, object_id=False, payload=None, dedupe_key=False, priority=10):
@@ -651,11 +675,22 @@ class CloverSyncEvent(models.Model):
         self.connector_id.last_order_sync = fields.Datetime.now()
 
     def _handle_order_changed(self):
+        self._import_order_by_id(self.object_id)
+
+    def _handle_payment_changed(self):
+        payment = self.connector_id.api_request(
+            "GET", self.connector_id.merchant_path(f"payments/{self.object_id}")
+        )
+        order_id = (payment.get("order") or {}).get("id")
+        if order_id:
+            self._import_order_by_id(order_id)
+
+    def _import_order_by_id(self, order_id):
         order = self.connector_id.api_request(
-            "GET", self.connector_id.merchant_path(f"orders/{self.object_id}"),
+            "GET", self.connector_id.merchant_path(f"orders/{order_id}"),
             params={"expand": "lineItems,payments,refunds,discounts,customers"},
         )
-        self._import_order(order)
+        return self._import_order(order)
 
     def _get_open_session(self):
         config = self.connector_id.pos_config_id
@@ -811,13 +846,28 @@ class CloverSyncEvent(models.Model):
         partner = self.env["clover.object.map"].get_record(self.connector_id, "customer", customer["id"])
         if partner:
             return partner
-        email = customer.get("emailAddress") or False
-        phone = customer.get("phoneNumber") or False
+        if "emailAddresses" not in customer or "phoneNumbers" not in customer:
+            customer = self.connector_id.api_request(
+                "GET", self.connector_id.merchant_path(f"customers/{customer['id']}"),
+                params={"expand": "emailAddresses,phoneNumbers"},
+            )
+        name = " ".join(filter(None, [customer.get("firstName"), customer.get("lastName")])).strip()
         partner = self.env["res.partner"].with_context(clover_inbound=True).create({
-            "name": customer.get("firstName") or customer.get("lastName") or _("Cliente Clover"),
-            "email": email,
-            "phone": phone,
+            "name": name or _("Cliente Clover"),
+            "email": self._customer_email(customer),
+            "phone": self._customer_phone(customer),
             "company_id": self.connector_id.company_id.id,
         })
         self.env["clover.object.map"].bind(self.connector_id, "customer", customer["id"], partner)
         return partner
+
+    @staticmethod
+    def _customer_email(customer):
+        emails = (customer.get("emailAddresses") or {}).get("elements", [])
+        primary = next((e for e in emails if e.get("primaryEmail")), emails[0] if emails else {})
+        return primary.get("emailAddress") or False
+
+    @staticmethod
+    def _customer_phone(customer):
+        phones = (customer.get("phoneNumbers") or {}).get("elements", [])
+        return (phones[0].get("phoneNumber") if phones else False) or False

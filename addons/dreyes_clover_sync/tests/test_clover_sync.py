@@ -220,3 +220,48 @@ class TestCloverSync(AccountTestInvoicingCommon):
         self.assertEqual(len(conflict), 1)
         conflict.action_accept_clover()
         self.assertEqual(event._product_price(product), 5.0)
+
+    def test_webhook_routes_follow_clover_object_prefixes(self):
+        Event = self.env["clover.sync.event"]
+        self.assertEqual(Event.webhook_route("I", "UPDATE"), ("item_changed", "item"))
+        self.assertEqual(Event.webhook_route("I", "DELETE"), ("item_deleted", "item"))
+        self.assertEqual(Event.webhook_route("IM", "UPDATE"), ("catalog_pull", "modifier"))
+        self.assertEqual(Event.webhook_route("O", "CREATE"), ("order_changed", "order"))
+        self.assertEqual(Event.webhook_route("P", "CREATE"), ("payment_changed", "payment"))
+        # Clientes, empleados, etc. ya no disparan una descarga completa de pedidos.
+        for code in ("C", "E", "CA", "A", "M", "SH", "UNKNOWN"):
+            self.assertIsNone(Event.webhook_route(code, "UPDATE"))
+
+    def test_payment_webhook_imports_its_order(self):
+        event = self.env["clover.sync.event"].create({
+            "connector_id": self.connector.id, "direction": "in", "event_type": "payment_changed",
+            "object_type": "payment", "object_id": "PAY-WH", "dedupe_key": "payment-webhook",
+        })
+        responses = {
+            "/v3/merchants/MERCHANT-TEST/payments/PAY-WH": {"id": "PAY-WH", "order": {"id": "ORDER-WH"}},
+            "/v3/merchants/MERCHANT-TEST/orders/ORDER-WH": {"id": "ORDER-WH"},
+        }
+        Connector = type(self.connector)
+        with patch.object(Connector, "api_request", lambda self, method, path, **kw: responses[path]), \
+                patch.object(type(event), "_import_order", return_value=True) as import_order:
+            event._handle_payment_changed()
+        import_order.assert_called_once_with({"id": "ORDER-WH"})
+
+    def test_order_customer_uses_nested_email_and_phone(self):
+        event = self.env["clover.sync.event"].create({
+            "connector_id": self.connector.id, "direction": "in", "event_type": "order_changed",
+            "object_type": "order", "object_id": "CUST-ORDER", "dedupe_key": "customer-fields",
+        })
+        customer = {
+            "id": "CUST-1", "firstName": "Ana", "lastName": "Pérez",
+            "emailAddresses": {"elements": [
+                {"emailAddress": "otro@example.test"},
+                {"emailAddress": "ana@example.test", "primaryEmail": True},
+            ]},
+            "phoneNumbers": {"elements": [{"phoneNumber": "+1 555 0100"}]},
+        }
+        partner = event._order_partner({"customers": {"elements": [customer]}})
+        self.assertEqual(partner.name, "Ana Pérez")
+        self.assertEqual(partner.email, "ana@example.test")
+        self.assertEqual(partner.phone, "+1 555 0100")
+        self.assertEqual(event._order_partner({"customers": {"elements": [{"id": "CUST-1"}]}}), partner)

@@ -1,4 +1,5 @@
 import hmac
+import logging
 from datetime import timedelta
 
 from werkzeug.exceptions import BadRequest, Forbidden, NotFound
@@ -6,6 +7,8 @@ from werkzeug.utils import redirect
 
 from odoo import fields, http
 from odoo.http import request
+
+_logger = logging.getLogger(__name__)
 
 
 class CloverController(http.Controller):
@@ -29,6 +32,17 @@ class CloverController(http.Controller):
             payload = request.httprequest.get_json(silent=False)
         except Exception as exc:
             raise BadRequest("Invalid JSON") from exc
+        if not isinstance(payload, dict):
+            raise BadRequest("Invalid Clover webhook payload")
+        verification_code = payload.get("verificationCode")
+        if verification_code and not payload.get("appId"):
+            # Clover envía este código una sola vez al configurar la URL del webhook
+            # y exige un 200 OK; el administrador lo pega luego en el Developer Dashboard.
+            request.env["ir.config_parameter"].sudo().set_param(
+                "dreyes_clover_sync.webhook_verification_code", verification_code
+            )
+            _logger.info("Clover webhook verification code received: %s", verification_code)
+            return request.make_response("OK", headers=[("Content-Type", "text/plain")], status=200)
         app_id = payload.get("appId")
         merchants = payload.get("merchants") or {}
         if not app_id or not isinstance(merchants, dict):
@@ -54,17 +68,11 @@ class CloverController(http.Controller):
         record_id = object_id.split(":", 1)[-1]
         action = str(update.get("type") or "UPDATE").upper()
         timestamp = str(update.get("ts") or "")
-        handlers = {
-            "I": ("item_changed", "item"),
-            "IC": ("catalog_pull", "category"),
-            "IG": ("catalog_pull", "modifier_group"),
-            "TAX_RATE": ("catalog_pull", "tax"),
-            "O": ("order_changed", "order"),
-            "ORDER": ("order_changed", "order"),
-        }
-        event_type, object_type = handlers.get(object_code, ("orders_pull", "order"))
-        if object_code == "I" and action == "DELETE":
-            event_type = "item_deleted"
+        route = Event.webhook_route(object_code, action)
+        if not route:
+            _logger.debug("Clover webhook ignored: %s %s", object_code, action)
+            return
+        event_type, object_type = route
         Event.enqueue(
             connector, "in", event_type, object_type, record_id,
             payload=update,
