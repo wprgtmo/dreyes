@@ -313,20 +313,33 @@ class TestDistributionPipeline(TransactionCase):
         self._card().get_views(pipeline['views'],options={'action_id':pipeline['id']})
 
     def test_cleanup_removes_profiles_and_cards_of_internal_users(self):
-        employee = self.env['res.users'].with_context(no_reset_password=True).create({
-            'name': 'Legacy internal distributor', 'login': 'pipeline-internal-legacy', 'company_id': self.company.id,
-            'company_ids': [(6, 0, self.company.ids)], 'group_ids': [(6, 0, self.env.ref('base.group_user').ids)]})
         Profile = self.env['dreyes.distributor.profile']
+        Users = self.env['res.users'].with_context(no_reset_password=True)
+        portal = self.env.ref('base.group_portal')
+        # A legacy profile created while the user was still a portal user, then promoted to employee.
+        employee = Users.create({
+            'name': 'Legacy internal distributor', 'login': 'pipeline-internal-legacy', 'company_id': self.company.id,
+            'company_ids': [(6, 0, self.company.ids)], 'group_ids': [(6, 0, portal.ids)]})
         legacy = Profile.create({'partner_id': employee.partner_id.id, 'company_id': self.company.id,
                                  'website_id': self.site.id, 'segment_id': self.segment.id})
+        employee.group_ids = [(6, 0, self.env.ref('base.group_user').ids)]
+        self.assertFalse(employee.share)
         attachment = self.env['ir.attachment'].create({'name': 'legacy.pdf', 'datas': base64.b64encode(b'%PDF-1.4 x'),
                                                        'res_model': legacy._name, 'res_id': legacy.id})
         legacy.current_permit_id = self.env['dreyes.distributor.permit'].create({
             'profile_id': legacy.id, 'attachment_id': attachment.id, 'filename': 'legacy.pdf'})
         card = legacy.crm_card_ids
         self.assertEqual(len(card), 1)
-        partner = employee.partner_id.with_company(self.company)
-        partner.property_product_pricelist = self.pricelist
+        legacy_partner = employee.partner_id.with_company(self.company)
+        legacy_partner.property_product_pricelist = self.pricelist
+        # A real customer company with an employee among its contacts keeps everything,
+        # including a pricelist set by hand.
+        manual = self.env['product.pricelist'].create({'name': 'Manual prices', 'company_id': self.company.id})
+        self.partner.with_company(self.company).property_product_pricelist = manual
+        staff = Users.create({
+            'name': 'Employee at customer', 'login': 'pipeline-staff-at-customer', 'company_id': self.company.id,
+            'company_ids': [(6, 0, self.company.ids)], 'group_ids': [(6, 0, self.env.ref('base.group_user').ids)]})
+        staff.partner_id.parent_id = self.partner
         portal_card = self.profile.crm_card_ids
 
         with self.assertRaises(AccessError):
@@ -337,7 +350,8 @@ class TestDistributionPipeline(TransactionCase):
         self.assertFalse(legacy.exists())
         self.assertFalse(card.exists())
         self.assertFalse(attachment.exists())
-        self.assertNotEqual(partner.property_product_pricelist, self.pricelist)
+        self.assertFalse(legacy_partner.specific_property_product_pricelist)
         self.assertTrue(self.profile.exists())
         self.assertTrue(portal_card.exists())
+        self.assertEqual(self.partner.with_company(self.company).specific_property_product_pricelist, manual)
         self.assertFalse(Profile._dreyes_remove_internal_user_profiles())

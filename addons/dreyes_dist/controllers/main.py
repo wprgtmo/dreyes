@@ -12,8 +12,10 @@ from odoo.addons.dreyes_portal.controllers.main import (
 )
 from odoo.addons.website_sale.controllers.main import WebsiteSale
 from odoo.addons.website_sale.controllers.cart import Cart
+from odoo.addons.website_sale.models.website import PRICELIST_SESSION_CACHE_KEY
 from odoo.exceptions import UserError, ValidationError
 from odoo.http import content_disposition, request
+from ..models.website import PREVIEW_PRICELIST_SESSION_KEY
 from odoo.tools.image import image_process
 
 
@@ -211,6 +213,9 @@ class DreyesDistProfile(http.Controller):
         if not request.env.user._is_portal():
             return request.redirect("/my/home")
         profile = self._profile()
+        if not profile:
+            # The customer's company is linked to an internal user: it cannot hold a distributor profile.
+            return request.render("dreyes_dist.portal_distributor_profile_unavailable")
         error = None
         if request.httprequest.method == "POST":
             try:
@@ -229,7 +234,7 @@ class DreyesDistProfile(http.Controller):
     def download_permit(self, permit_id, **kw):
         permit = request.env["dreyes.distributor.permit"].sudo().browse(permit_id).exists()
         profile = self._profile()
-        if not permit or permit.profile_id != profile:
+        if not permit or not profile or permit.profile_id != profile:
             return request.not_found()
         data = base64.b64decode(permit.attachment_id.datas or b"")
         return request.make_response(data, headers=[
@@ -246,7 +251,23 @@ class DreyesDistributionPurchaseMixin:
     def _dreyes_blocked_redirect(self):
         if request.env.user._is_public():
             return request.redirect("/web/login?redirect=/shop")
+        if request.website._dreyes_is_price_preview_user():
+            return request.redirect("/shop")
         return request.redirect(PROFILE_URL)
+
+
+class DreyesDistributionPricePreview(http.Controller):
+    @http.route("/shop/dreyes_price_preview/<int:pricelist_id>", type="http", auth="user", website=True, sitemap=False)
+    def price_preview(self, pricelist_id, **kw):
+        """Let internal users preview the shop with the pricelist of a distribution segment."""
+        website = request.website
+        if not website._dreyes_is_price_preview_user():
+            return request.not_found()
+        if pricelist_id and pricelist_id not in website._dreyes_preview_segments().pricelist_id.ids:
+            return request.not_found()
+        request.session[PREVIEW_PRICELIST_SESSION_KEY] = pricelist_id or False
+        request.session.pop(PRICELIST_SESSION_CACHE_KEY, None)
+        return request.redirect(request.httprequest.referrer or "/shop")
 
 
 class DreyesDistributionCart(DreyesDistributionPurchaseMixin, Cart):

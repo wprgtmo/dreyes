@@ -377,14 +377,19 @@ class DistributionPipelineProfile(models.Model):
         if not self.env.su:
             raise AccessError(_('La limpieza de expedientes internos es administrativa.'))
         users = self.env['res.users'].with_context(active_test=False).search([('share', '=', False)])
-        partners = users.partner_id | users.partner_id.commercial_partner_id
-        profiles = self.search([('partner_id', 'in', partners.ids)])
+        # Only profiles held directly by an internal user's own partner: a customer company
+        # that merely has an employee among its contacts keeps its profile.
+        profiles = self.search([('partner_id', 'in', users.partner_id.ids)])
         if not profiles:
             return profiles
         for profile in profiles:
             _logger.info('Removing distributor profile %s (%s, state=%s) of an internal user',
                          profile.id, profile.partner_id.display_name, profile.state)
-            profile.partner_id.commercial_partner_id.with_company(profile.company_id).property_product_pricelist = False
+            partner = profile.partner_id.commercial_partner_id.with_company(profile.company_id)
+            # Reset only the pricelist granted by the distribution approval, never a manual one.
+            # Compare the stored value: the computed field falls back to defaults.
+            if profile.segment_id.pricelist_id and partner.specific_property_product_pricelist == profile.segment_id.pricelist_id:
+                partner.specific_property_product_pricelist = False
         cards = self.env['crm.lead'].with_context(active_test=False).search([('dreyes_profile_id', 'in', profiles.ids)])
         # CrmLead.unlink forbids deleting distribution cards; bypass it for this cleanup only.
         super(CrmLead, cards).unlink()

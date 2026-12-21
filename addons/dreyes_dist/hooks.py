@@ -13,7 +13,8 @@ def migrate_existing_profiles(env):
             ("login", "not in", ["public", "portaltemplate"]),
         ])
         for partner in users.mapped("partner_id.commercial_partner_id"):
-            if Profile.search_count([("partner_id", "=", partner.id), ("company_id", "=", website.company_id.id)]):
+            if Profile._dreyes_is_internal_partner(partner) or Profile.search_count(
+                    [("partner_id", "=", partner.id), ("company_id", "=", website.company_id.id)]):
                 continue
             complete_legacy = all([
                 partner.first_name, partner.last_name, partner.street, partner.city,

@@ -224,6 +224,9 @@ class TestDistributionProfile(TransactionCase):
         self.assertFalse(self.website._dreyes_profile_for_partner(employee.partner_id, create=True))
         self.assertFalse(self.website.with_user(employee)._dreyes_current_profile(create=True))
         self.assertFalse(Profile.search([("partner_id", "=", employee.partner_id.commercial_partner_id.id)]))
+        with self.assertRaises(UserError):
+            Profile.create({"partner_id": employee.partner_id.id, "company_id": self.company.id,
+                            "website_id": self.website.id})
 
         new_buyer = self.env["res.users"].with_context(no_reset_password=True).create({
             "name": "New Portal Buyer", "login": "new-portal-dist-test@example.com",
@@ -298,6 +301,53 @@ class TestDistributionPortal(HttpCase):
         self.assertEqual(response.status_code, 303)
         self.assertTrue(response.headers["Location"].endswith("/my/home"))
         self.assertEqual(Profile.search([("partner_id", "in", partners.ids)]), before)
+
+    def test_portal_user_of_internal_company_sees_unavailable_profile(self):
+        company_partner = self.env["res.partner"].create({"name": "Staff-owned company", "is_company": True})
+        self.env["res.users"].with_context(no_reset_password=True).create({
+            "name": "Staff owner", "login": "staff-owner-dist-test", "partner_id": company_partner.id,
+            "company_id": self.website.company_id.id, "company_ids": [(6, 0, [self.website.company_id.id])],
+            "group_ids": [(6, 0, [self.env.ref("base.group_user").id])],
+        })
+        contact = self.env["res.partner"].create({"name": "Portal contact", "parent_id": company_partner.id})
+        self.env["res.users"].with_context(no_reset_password=True).create({
+            "name": contact.name, "login": "portal-contact-dist-test", "password": "portal-contact-dist-test",
+            "partner_id": contact.id, "company_id": self.website.company_id.id,
+            "company_ids": [(6, 0, [self.website.company_id.id])],
+            "group_ids": [(6, 0, [self.env.ref("base.group_portal").id])],
+        })
+        self.authenticate("portal-contact-dist-test", "portal-contact-dist-test")
+        response = self.url_open("/my/distributor-profile", headers=self.http_headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Perfil de distribuidor no disponible", response.text)
+        self.assertNotIn("Guardar borrador", response.text)
+        self.assertFalse(self.env["dreyes.distributor.profile"].sudo().search([("partner_id", "=", company_partner.id)]))
+
+    def test_internal_user_previews_segment_prices_without_buying(self):
+        pricelist = self.env["product.pricelist"].create({
+            "name": "Preview wholesale", "company_id": self.website.company_id.id,
+            "item_ids": [(0, 0, {"applied_on": "1_product", "product_tmpl_id": self.product.id,
+                                 "compute_price": "fixed", "fixed_price": 42.0})],
+        })
+        self.env["dreyes.market.segment"].create({
+            "name": "Preview segment", "company_id": self.website.company_id.id, "pricelist_id": pricelist.id,
+        })
+        self.authenticate("admin", "admin")
+        shop = self.url_open("/shop", headers=self.http_headers)
+        self.assertNotIn("Precio disponible al aprobar la cuenta", shop.text)
+        self.assertIn("Preview segment", shop.text)
+        self.assertIn("99.00", shop.text)
+        self.url_open("/shop/dreyes_price_preview/%s" % pricelist.id, headers=self.http_headers)
+        self.assertIn("42.00", self.url_open("/shop", headers=self.http_headers).text)
+        response = self.url_open("/shop/cart/add", data=json.dumps({
+            "jsonrpc": "2.0", "method": "call", "id": 1, "params": {
+                "product_template_id": self.product.id, "product_id": self.product.product_variant_id.id, "quantity": 1},
+        }), headers={"Content-Type": "application/json"})
+        self.assertIn("Su cuenta debe estar aprobada", response.json()["error"]["data"]["message"])
+        other = self.env["product.pricelist"].create({"name": "Not a segment", "company_id": self.website.company_id.id})
+        self.assertEqual(self.url_open("/shop/dreyes_price_preview/%s" % other.id, headers=self.http_headers).status_code, 404)
+        self.authenticate(self.login, self.password)
+        self.assertEqual(self.url_open("/shop/dreyes_price_preview/%s" % pricelist.id, headers=self.http_headers).status_code, 404)
 
     def test_cart_json_routes_reject_unapproved_account(self):
         self.authenticate(self.login, self.password)

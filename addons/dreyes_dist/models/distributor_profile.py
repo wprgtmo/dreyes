@@ -231,7 +231,25 @@ class DreyesDistributorProfile(models.Model):
                 order.pricelist_id = pricelist
                 order._recompute_cart()
 
+    @api.model
+    def _dreyes_is_internal_partner(self, partner):
+        """A partner whose commercial entity is linked to an internal user is never a distributor."""
+        commercial = partner.commercial_partner_id.sudo().with_context(active_test=False)
+        return any(not user.share for user in commercial.user_ids)
+
+    def _dreyes_check_not_internal(self, partner_ids):
+        partners = self.env["res.partner"].browse(partner_ids)
+        if any(self._dreyes_is_internal_partner(partner) for partner in partners):
+            raise UserError(_("No se puede crear un expediente de distribución para un contacto vinculado a un usuario interno."))
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        self._dreyes_check_not_internal([vals["partner_id"] for vals in vals_list if vals.get("partner_id")])
+        return super().create(vals_list)
+
     def write(self, vals):
+        if vals.get("partner_id"):
+            self._dreyes_check_not_internal([vals["partner_id"]])
         segment_changed = "segment_id" in vals
         previously_approved = self.filtered(lambda p: p.state == "approved") if segment_changed else self.browse()
         result = super().write(vals)
