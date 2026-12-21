@@ -3,6 +3,7 @@ import logging
 
 from odoo import _, api, fields, models, SUPERUSER_ID
 from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tools import email_normalize
 
 from .res_partner import REVIEWER
 from odoo.addons.dreyes_dist.models.distributor_profile import PROFILE_STATES
@@ -145,6 +146,7 @@ class CrmLead(models.Model):
     dist_zip = _dist_field(fields.Char, 'partner_id.zip', readonly=False)
     dist_country_id = _dist_field(fields.Many2one, 'partner_id.country_id', readonly=False)
     dist_state_id = _dist_field(fields.Many2one, 'partner_id.state_id', readonly=False, store=True, index=True, compute_sudo=True)
+    dist_portal_state = _dist_field(fields.Selection, 'partner_id.distribution_portal_state', compute_sudo=True)
 
     # Stored ORM-maintained projections allow native searchpanel GROUP BY/counters.
     # Computing them in sudo avoids breaking a normal contact edit by a salesperson
@@ -226,6 +228,10 @@ class CrmLead(models.Model):
             if vals.get('stage_id') and vals['stage_id'] != first.id:
                 raise UserError(_('Un distribuidor nuevo debe comenzar en Sin perfil.'))
             partner = self.env['res.partner'].browse(vals.get('partner_id') or vals.get('commercial_partner_id')).commercial_partner_id
+            reused = False
+            if not partner:
+                partner = self.env['res.partner']._distribution_existing_customer(vals.get('email_from'))
+                reused = bool(partner)
             if not partner:
                 values = {'name': vals.get('partner_name') or vals.get('name') or _('Distribuidor'),
                           'is_company': True, 'company_id': self.env.company.id, 'customer_rank': 1}
@@ -250,6 +256,10 @@ class CrmLead(models.Model):
                 'partner_id', 'commercial_partner_id', 'stage_id', 'type'} and not k.startswith('dist_')}
             if metadata:
                 card.write(metadata)
+            if reused:
+                card.message_post(body=_(
+                    'Se usó el contacto existente %(name)s, que ya tenía el email %(email)s.',
+                    name=partner.display_name, email=partner.email_normalized))
             records |= card
         return records
 
@@ -319,6 +329,7 @@ class CrmLead(models.Model):
     def action_dist_correct(self): return self._dist_action('action_request_corrections')
     def action_dist_historical(self): return self._dist_action('action_approve_historical_import')
     def action_dist_upload(self): return self._dist_action('action_upload_tax_permit')
+    def action_dist_portal_invite(self): return self.partner_id.with_company(self.company_id).action_distribution_portal_invite()
     def action_dist_followup(self): return self.partner_id.with_company(self.company_id).action_distribution_open_profile()
 
     def action_set_won(self):
@@ -447,6 +458,12 @@ class ResPartnerPipeline(models.Model):
             site = self.env['website'].browse(sid) if sid else sites if len(sites) == 1 else self.env['website']
             if not vals.get('parent_id') and (len(site) != 1 or site not in sites):
                 raise UserError(_('Seleccione un sitio de distribución antes de guardar el cliente.'))
+            if not vals.get('parent_id'):
+                existing = self._distribution_existing_customer(vals.get('email'))
+                if existing:
+                    raise UserError(_(
+                        'Ya existe el contacto %(name)s con el email %(email)s. Ábralo y use "Crear expediente de distribución".',
+                        name=existing.display_name, email=email_normalize(vals['email'])))
             prepared.append(vals)
             chosen.append(site)
         partners = super().create(prepared)

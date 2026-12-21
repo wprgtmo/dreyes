@@ -355,3 +355,118 @@ class TestDistributionPipeline(TransactionCase):
         self.assertTrue(portal_card.exists())
         self.assertEqual(self.partner.with_company(self.company).specific_property_product_pricelist, manual)
         self.assertFalse(Profile._dreyes_remove_internal_user_profiles())
+
+    def _portal_user(self, login, email):
+        return self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Portal ' + login, 'login': login, 'email': email, 'company_id': self.company.id,
+            'company_ids': [(6, 0, self.company.ids)], 'group_ids': [(6, 0, self.env.ref('base.group_portal').ids)]})
+
+    def test_pipeline_new_reuses_the_contact_registered_on_the_portal(self):
+        portal = self._portal_user('portal-signup-dup', 'Signup.Dup@Example.com')
+        Partner = self.env['res.partner']
+        self.assertEqual(Partner.search_count([('email_normalized', '=', 'signup.dup@example.com')]), 1)
+        card = self._new_model().create({'name': 'Signup Dup LLC', 'email_from': ' SIGNUP.dup@example.com '})
+        self.assertEqual(card.partner_id, portal.partner_id)
+        self.assertEqual(card.dreyes_profile_id.partner_id, portal.partner_id)
+        self.assertEqual(Partner.search_count([('email_normalized', '=', 'signup.dup@example.com')]), 1)
+        self.assertEqual(card.dist_portal_state, 'invited')
+        self.assertIn('Se usó el contacto existente', card.message_ids[0].body)
+        # The portal user now finds the profile created from the CRM instead of a second one.
+        self.assertEqual(self.site.with_user(portal)._dreyes_current_profile(create=True), card.dreyes_profile_id)
+        with self.assertRaisesRegex(UserError, 'ya tiene un expediente'):
+            self._new_model().create({'name': 'Signup Dup again', 'email_from': 'signup.dup@example.com'})
+
+    def test_backend_creation_blocks_customers_that_already_exist(self):
+        Partner = self.env['res.partner']
+        before = Partner.search_count([])
+        with self.assertRaisesRegex(UserError, 'ya tiene un expediente'):
+            self._new_model().create({'name': 'Pipeline buyer again', 'email_from': 'PIPELINE@example.com'})
+        Partner.create({'name': 'Twin A', 'email': 'twin@example.com', 'company_id': self.company.id})
+        Partner.create({'name': 'Twin B', 'email': 'twin@example.com'})
+        with self.assertRaisesRegex(UserError, 'Varios contactos'):
+            self._new_model().create({'name': 'Twin', 'email_from': 'twin@example.com'})
+        Partner.create({'name': 'Other company twin', 'email': 'elsewhere@example.com', 'company_id': self.other.id})
+        card = self._new_model().create({'name': 'Elsewhere LLC', 'email_from': 'elsewhere@example.com'})
+        self.assertEqual(card.partner_id.company_id, self.company)
+        self.assertEqual(card.partner_id.name, 'Elsewhere LLC')
+
+        Customers = Partner.with_user(self.reviewer).with_context(dreyes_distribution_customer=True)
+        lonely = Partner.create({'name': 'Lonely contact', 'email': 'lonely@example.com', 'company_id': self.company.id})
+        with self.assertRaisesRegex(UserError, 'Lonely contact'):
+            Customers.create({'name': 'Lonely LLC', 'is_company': True, 'email': 'Lonely@example.com'})
+        with self.assertRaisesRegex(UserError, 'ya tiene un expediente'):
+            Customers.create({'name': 'Pipeline copy', 'is_company': True, 'email': 'pipeline@example.com'})
+        self.assertFalse(lonely.sudo().distribution_profile_ids)
+        self.assertEqual(Partner.search_count([]), before + 5)
+        child = Customers.create({'name': 'Same email child', 'parent_id': self.partner.id, 'email': 'pipeline@example.com'})
+        self.assertEqual(child.commercial_partner_id, self.partner)
+
+    def test_reviewer_invites_backend_customer_to_the_portal(self):
+        customer = self.partner.with_user(self.reviewer).with_company(self.company)
+        card = self._card()
+        self.assertEqual(customer.distribution_portal_state, 'none')
+        self.assertEqual(card.dist_portal_state, 'none')
+        self.assertFalse(self.reviewer.has_group('base.group_partner_manager'))
+        with self.assertRaises(AccessError):
+            self.partner.with_user(self.sales).with_company(self.company).action_distribution_portal_invite()
+
+        card.action_dist_portal_invite()
+        user = self.partner.with_context(active_test=False).user_ids
+        self.assertEqual(len(user), 1)
+        self.assertTrue(user._is_portal())
+        self.assertEqual(user.login, 'pipeline@example.com')
+        customer.invalidate_recordset()
+        self.assertEqual(customer.distribution_portal_state, 'invited')
+        self.assertIn('Acceso al portal concedido', self.profile.message_ids[0].body)
+        self.assertEqual(self.profile.message_ids[0].author_id, self.reviewer.partner_id)
+        # The invited user lands on the existing profile; no second one is created.
+        self.assertEqual(self.site.with_user(user)._dreyes_current_profile(create=True), self.profile)
+
+        customer.action_distribution_portal_invite()
+        self.assertEqual(self.partner.with_context(active_test=False).user_ids, user)
+        self.assertIn('reenviada', self.profile.message_ids[0].body)
+
+        self.env['res.users.log'].with_user(user).sudo().create({})
+        customer.invalidate_recordset()
+        self.assertEqual(customer.distribution_portal_state, 'active')
+        with self.assertRaisesRegex(UserError, 'ya accede al portal'):
+            customer.action_distribution_portal_invite()
+
+    def test_portal_invitation_requires_a_free_valid_email(self):
+        site_card = self._new_model().create({'name': 'No email LLC'})
+        with self.assertRaisesRegex(UserError, 'email válido'):
+            site_card.action_dist_portal_invite()
+        self._portal_user('taken@example.com', 'someone-else@example.com')
+        site_card.partner_id.email = 'taken@example.com'
+        with self.assertRaisesRegex(UserError, 'Ya existe un usuario'):
+            site_card.action_dist_portal_invite()
+
+    def test_backend_creation_ignores_employees_and_blocks_contacts_of_other_companies(self):
+        employee = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Staff member', 'login': 'staff-dup-test', 'email': 'staff@example.com', 'company_id': self.company.id,
+            'company_ids': [(6, 0, self.company.ids)], 'group_ids': [(6, 0, self.env.ref('base.group_user').ids)]})
+        card = self._new_model().create({'name': 'Staff side business', 'email_from': 'staff@example.com'})
+        self.assertNotEqual(card.partner_id, employee.partner_id)
+        self.assertTrue(card.partner_id.is_company)
+        self.assertFalse(employee.partner_id.sudo().distribution_profile_ids)
+
+        vendor = self.env['res.partner'].create({'name': 'Proveedor SA', 'is_company': True, 'company_id': self.company.id})
+        self.env['res.partner'].create({'name': 'Juan Proveedor', 'parent_id': vendor.id, 'email': 'juan@proveedor.example'})
+        with self.assertRaisesRegex(UserError, 'contacto de Proveedor SA'):
+            self._new_model().create({'name': 'Tienda López', 'email_from': 'juan@proveedor.example'})
+        Customers = self.env['res.partner'].with_user(self.reviewer).with_context(dreyes_distribution_customer=True)
+        with self.assertRaisesRegex(UserError, 'contacto de Proveedor SA'):
+            Customers.create({'name': 'Tienda López', 'is_company': True, 'email': 'juan@proveedor.example'})
+        self.assertFalse(vendor.sudo().distribution_profile_ids)
+
+    def test_revoked_portal_access_is_not_restored_by_reviewers(self):
+        customer = self.partner.with_user(self.reviewer).with_company(self.company)
+        customer.action_distribution_portal_invite()
+        user = self.partner.user_ids
+        user.active = False
+        customer.invalidate_recordset()
+        self.assertEqual(customer.distribution_portal_state, 'revoked')
+        self.assertEqual(self._card().dist_portal_state, 'revoked')
+        with self.assertRaisesRegex(UserError, 'fue revocado'):
+            customer.action_distribution_portal_invite()
+        self.assertFalse(user.active)
