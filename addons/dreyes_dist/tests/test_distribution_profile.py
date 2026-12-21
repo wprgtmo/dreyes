@@ -214,6 +214,26 @@ class TestDistributionProfile(TransactionCase):
         self.assertEqual(len(profiles), 1)
         self.assertEqual(profiles.state, "no_profile")
 
+    def test_internal_users_never_get_a_distributor_profile(self):
+        Profile = self.env["dreyes.distributor.profile"]
+        employee = self.env["res.users"].with_context(no_reset_password=True).create({
+            "name": "Internal Employee", "login": "internal-dist-test@example.com",
+            "company_id": self.company.id, "company_ids": [(6, 0, [self.company.id])],
+            "group_ids": [(6, 0, [self.env.ref("base.group_user").id])],
+        })
+        self.assertFalse(self.website._dreyes_profile_for_partner(employee.partner_id, create=True))
+        self.assertFalse(self.website.with_user(employee)._dreyes_current_profile(create=True))
+        self.assertFalse(Profile.search([("partner_id", "=", employee.partner_id.commercial_partner_id.id)]))
+
+        new_buyer = self.env["res.users"].with_context(no_reset_password=True).create({
+            "name": "New Portal Buyer", "login": "new-portal-dist-test@example.com",
+            "company_id": self.company.id, "company_ids": [(6, 0, [self.company.id])],
+            "group_ids": [(6, 0, [self.env.ref("base.group_portal").id])],
+        })
+        profile = self.website.with_user(new_buyer)._dreyes_current_profile(create=True)
+        self.assertEqual(profile.partner_id, new_buyer.partner_id.commercial_partner_id)
+        self.assertEqual(profile.state, "no_profile")
+
     def test_unapproved_cart_add_and_quantity_updates_are_blocked(self):
         order = self.env["sale.order"].with_company(self.company).create({
             "partner_id": self.partner.id, "company_id": self.company.id,
@@ -265,6 +285,19 @@ class TestDistributionPortal(HttpCase):
             "company_ids": [(6, 0, [cls.website.company_id.id])],
             "group_ids": [(6, 0, [cls.env.ref("base.group_portal").id])],
         })
+
+    def test_internal_user_browsing_distribution_site_gets_no_profile(self):
+        admin = self.env.ref("base.user_admin")
+        partners = admin.partner_id | admin.partner_id.commercial_partner_id
+        Profile = self.env["dreyes.distributor.profile"].sudo()
+        before = Profile.search([("partner_id", "in", partners.ids)])
+        self.authenticate("admin", "admin")
+        for url in ("/", "/my/home", "/shop"):
+            self.assertEqual(self.url_open(url, headers=self.http_headers).status_code, 200, url)
+        response = self.url_open("/my/distributor-profile", headers=self.http_headers, allow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        self.assertTrue(response.headers["Location"].endswith("/my/home"))
+        self.assertEqual(Profile.search([("partner_id", "in", partners.ids)]), before)
 
     def test_cart_json_routes_reject_unapproved_account(self):
         self.authenticate(self.login, self.password)

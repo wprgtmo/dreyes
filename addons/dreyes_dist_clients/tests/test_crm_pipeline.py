@@ -311,3 +311,33 @@ class TestDistributionPipeline(TransactionCase):
         self.assertNotIn('name="dist_ein"',sales_view['arch'])
         pipeline=self.env['crm.team'].with_user(self.reviewer).action_your_pipeline()
         self._card().get_views(pipeline['views'],options={'action_id':pipeline['id']})
+
+    def test_cleanup_removes_profiles_and_cards_of_internal_users(self):
+        employee = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Legacy internal distributor', 'login': 'pipeline-internal-legacy', 'company_id': self.company.id,
+            'company_ids': [(6, 0, self.company.ids)], 'group_ids': [(6, 0, self.env.ref('base.group_user').ids)]})
+        Profile = self.env['dreyes.distributor.profile']
+        legacy = Profile.create({'partner_id': employee.partner_id.id, 'company_id': self.company.id,
+                                 'website_id': self.site.id, 'segment_id': self.segment.id})
+        attachment = self.env['ir.attachment'].create({'name': 'legacy.pdf', 'datas': base64.b64encode(b'%PDF-1.4 x'),
+                                                       'res_model': legacy._name, 'res_id': legacy.id})
+        legacy.current_permit_id = self.env['dreyes.distributor.permit'].create({
+            'profile_id': legacy.id, 'attachment_id': attachment.id, 'filename': 'legacy.pdf'})
+        card = legacy.crm_card_ids
+        self.assertEqual(len(card), 1)
+        partner = employee.partner_id.with_company(self.company)
+        partner.property_product_pricelist = self.pricelist
+        portal_card = self.profile.crm_card_ids
+
+        with self.assertRaises(AccessError):
+            Profile.with_user(self.reviewer)._dreyes_remove_internal_user_profiles()
+        removed = Profile._dreyes_remove_internal_user_profiles()
+
+        self.assertEqual(removed.ids, legacy.ids)
+        self.assertFalse(legacy.exists())
+        self.assertFalse(card.exists())
+        self.assertFalse(attachment.exists())
+        self.assertNotEqual(partner.property_product_pricelist, self.pricelist)
+        self.assertTrue(self.profile.exists())
+        self.assertTrue(portal_card.exists())
+        self.assertFalse(Profile._dreyes_remove_internal_user_profiles())

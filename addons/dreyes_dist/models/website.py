@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-from odoo import fields, models
+from odoo import api, fields, models
 
 
 class Website(models.Model):
@@ -27,7 +27,7 @@ class Website(models.Model):
             ("partner_id", "=", commercial_partner.id),
             ("company_id", "=", self.company_id.id),
         ], limit=1)
-        if not profile and create:
+        if not profile and create and not self._dreyes_is_internal_partner(partner):
             profile = self.env["dreyes.distributor.profile"].sudo().create({
                 "partner_id": commercial_partner.id,
                 "company_id": self.company_id.id,
@@ -35,9 +35,15 @@ class Website(models.Model):
             })
         return profile
 
+    @api.model
+    def _dreyes_is_internal_partner(self, partner):
+        """Partners of internal users (employees, admins) are never distributors."""
+        partners = (partner | partner.commercial_partner_id).sudo().with_context(active_test=False)
+        return any(not user.share for user in partners.user_ids)
+
     def _dreyes_current_profile(self, create=False):
         self.ensure_one()
-        if self.env.user._is_public():
+        if not self.env.user._is_portal():
             return self.env["dreyes.distributor.profile"]
         return self._dreyes_profile_for_partner(self.env.user.partner_id, create=create)
 

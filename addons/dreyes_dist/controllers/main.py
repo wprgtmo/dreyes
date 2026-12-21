@@ -29,7 +29,7 @@ class DreyesDistRedirectMixin(DreyesPortalRedirectMixin):
         return bool(website and website._dreyes_is_distribution_site())
 
     def _requires_profile_prompt(self, user):
-        if not self._is_extended_signup_enabled() or user._is_public():
+        if not self._is_extended_signup_enabled() or not user._is_portal():
             return False
         profile = request.website._dreyes_profile_for_partner(user.partner_id, create=True)
         return profile.state == "no_profile"
@@ -67,7 +67,7 @@ class DreyesDistPortalSignup(DreyesDistRedirectMixin, DreyesPortalSignup):
 
 class DreyesDistProfile(http.Controller):
     def _profile(self):
-        return request.website._dreyes_profile_for_partner(request.env.user.partner_id, create=True)
+        return request.website._dreyes_current_profile(create=True)
 
     def _values(self, profile, error=None):
         partner = profile.partner_id
@@ -208,6 +208,8 @@ class DreyesDistProfile(http.Controller):
     def distributor_profile(self, **post):
         if not request.website._dreyes_is_distribution_site():
             return request.redirect("/my/account")
+        if not request.env.user._is_portal():
+            return request.redirect("/my/home")
         profile = self._profile()
         error = None
         if request.httprequest.method == "POST":
