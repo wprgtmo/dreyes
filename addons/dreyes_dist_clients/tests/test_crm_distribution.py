@@ -216,3 +216,12 @@ class TestCRMDistribution(TransactionCase):
         self.assertEqual(lead.partner_id.with_user(self.reviewer).distribution_profile_id, self.profile)
         self._customer().action_distribution_reset()
         self.assertEqual(lead.stage_id, before)
+
+    def test_backend_cannot_create_profile_for_internal_user_contact(self):
+        employee = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'CRM employee', 'login': 'crm-employee-test', 'company_id': self.company.id,
+            'company_ids': [(6, 0, [self.company.id])], 'group_ids': [(6, 0, self.env.ref('base.group_user').ids)]})
+        customer = self._customer(employee.partner_id)
+        with self.assertRaises(UserError):
+            customer.action_create_distribution_profile()
+        self.assertFalse(self.env['dreyes.distributor.profile'].search([('partner_id', '=', employee.partner_id.id)]))

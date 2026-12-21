@@ -2,10 +2,10 @@
 <odoo>
     <template id="distribution_shop_products" inherit_id="website_sale.products_item" name="Precios protegidos de distribución">
         <xpath expr="//div[hasclass('product_price')]" position="attributes">
-            <attribute name="t-if">not website._dreyes_is_distribution_site() or website._dreyes_can_purchase()</attribute>
+            <attribute name="t-if">not website._dreyes_is_distribution_site() or website._dreyes_can_view_prices()</attribute>
         </xpath>
         <xpath expr="//div[hasclass('product_price')]" position="after">
-            <span t-if="website._dreyes_is_distribution_site() and not website._dreyes_can_purchase()" class="text-muted fw-semibold">Precio disponible al aprobar la cuenta</span>
+            <span t-if="website._dreyes_is_distribution_site() and not website._dreyes_can_view_prices()" class="text-muted fw-semibold">Precio disponible al aprobar la cuenta</span>
         </xpath>
         <xpath expr="//div[hasclass('o_wsale_product_btn')]" position="attributes">
             <attribute name="t-if">not website._dreyes_is_distribution_site() or website._dreyes_can_purchase()</attribute>
@@ -14,7 +14,7 @@
 
     <template id="distribution_product_price" inherit_id="website_sale.product_price" name="Mensaje de precio protegido">
         <xpath expr="//div[@id='product_unavailable']" position="inside">
-            <h3 t-if="website._dreyes_is_distribution_site() and not website._dreyes_can_purchase()" class="fst-italic">Precio disponible al aprobar la cuenta</h3>
+            <h3 t-if="website._dreyes_is_distribution_site() and not website._dreyes_can_view_prices()" class="fst-italic">Precio disponible al aprobar la cuenta</h3>
         </xpath>
     </template>
 
@@ -27,6 +27,32 @@
     <template id="distribution_cart_link" inherit_id="website_sale.header_cart_link" name="Ocultar carrito sin aprobación">
         <xpath expr="//li[contains(@t-attf-class, 'o_wsale_my_cart')]" position="attributes">
             <attribute name="t-if">not website._dreyes_is_distribution_site() or website._dreyes_can_purchase()</attribute>
+        </xpath>
+    </template>
+
+    <template id="distribution_price_preview" name="Vista previa de precios por segmento">
+        <t t-set="dreyes_preview_segments" t-value="website._dreyes_preview_segments()"/>
+        <div t-if="dreyes_preview_segments" class="o_dreyes_price_preview dropdown d-inline-block">
+            <t t-set="dreyes_preview" t-value="website._dreyes_preview_pricelist()"/>
+            <a role="button" href="#" class="dropdown-toggle btn px-2" data-bs-toggle="dropdown">
+                <small class="opacity-75">Vista previa:</small>
+                <span t-out="dreyes_preview_segments.filtered(lambda s: s.pricelist_id == dreyes_preview)[:1].name or 'Precio por defecto'"/>
+            </a>
+            <div class="dropdown-menu" role="menu">
+                <a role="menuitem" href="/shop/dreyes_price_preview/0" t-attf-class="dropdown-item #{'active' if not dreyes_preview else ''}">Precio por defecto</a>
+                <t t-foreach="dreyes_preview_segments" t-as="segment">
+                    <a role="menuitem" t-att-href="'/shop/dreyes_price_preview/%s' % segment.pricelist_id.id"
+                       t-attf-class="dropdown-item #{'active' if segment.pricelist_id == dreyes_preview else ''}">
+                        <t t-out="segment.name"/> <small class="text-muted">(<t t-out="segment.pricelist_id.name"/>)</small>
+                    </a>
+                </t>
+            </div>
+        </div>
+    </template>
+
+    <template id="distribution_price_preview_shop" inherit_id="website_sale.products" name="Vista previa de precios en la tienda">
+        <xpath expr="//t[@t-call='website_sale.pricelist_list']" position="after">
+            <t t-call="dreyes_dist.distribution_price_preview"/>
         </xpath>
     </template>
 </odoo>

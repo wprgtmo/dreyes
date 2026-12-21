@@ -1,9 +1,13 @@
 """The native CRM pipeline is the distribution onboarding workflow."""
+import logging
+
 from odoo import _, api, fields, models, SUPERUSER_ID
 from odoo.exceptions import AccessError, UserError, ValidationError
 
 from .res_partner import REVIEWER
 from odoo.addons.dreyes_dist.models.distributor_profile import PROFILE_STATES
+
+_logger = logging.getLogger(__name__)
 
 
 def _dist_field(kind, path, **kwargs):
@@ -363,6 +367,36 @@ class DistributionPipelineProfile(models.Model):
         for profile in self.sudo().search([]):
             if self.env['crm.team']._dreyes_sites(profile.company_id):
                 self.env['crm.lead']._dreyes_sync_profile(profile)
+
+    @api.model
+    def _dreyes_remove_internal_user_profiles(self):
+        """Delete profiles (and their CRM cards) wrongly created for internal users.
+
+        Administrative cleanup run from a migration; sale orders are kept.
+        """
+        if not self.env.su:
+            raise AccessError(_('La limpieza de expedientes internos es administrativa.'))
+        users = self.env['res.users'].with_context(active_test=False).search([('share', '=', False)])
+        # Only profiles held directly by an internal user's own partner: a customer company
+        # that merely has an employee among its contacts keeps its profile.
+        profiles = self.search([('partner_id', 'in', users.partner_id.ids)])
+        if not profiles:
+            return profiles
+        for profile in profiles:
+            _logger.info('Removing distributor profile %s (%s, state=%s) of an internal user',
+                         profile.id, profile.partner_id.display_name, profile.state)
+            partner = profile.partner_id.commercial_partner_id.with_company(profile.company_id)
+            # Reset only the pricelist granted by the distribution approval, never a manual one.
+            # Compare the stored value: the computed field falls back to defaults.
+            if profile.segment_id.pricelist_id and partner.specific_property_product_pricelist == profile.segment_id.pricelist_id:
+                partner.specific_property_product_pricelist = False
+        cards = self.env['crm.lead'].with_context(active_test=False).search([('dreyes_profile_id', 'in', profiles.ids)])
+        # CrmLead.unlink forbids deleting distribution cards; bypass it for this cleanup only.
+        super(CrmLead, cards).unlink()
+        removed = profiles.ids
+        # The ORM also deletes the profile's attachments (tax permits) and chatter.
+        profiles.unlink()
+        return self.browse(removed)
 
 
 class ResPartnerPipeline(models.Model):
