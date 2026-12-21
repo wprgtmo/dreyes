@@ -33,6 +33,9 @@
                                 <field name="distribution_pricelist_id" string="Lista de precios" readonly="1"/>
                                 <field name="distribution_is_complete" string="Datos completos" readonly="1"/>
                                 <field name="distribution_can_purchase" string="Compra habilitada" readonly="1"/>
+                                <field name="distribution_portal_state" string="Acceso al portal" widget="badge" readonly="1"
+                                       decoration-success="distribution_portal_state == 'active'"
+                                       decoration-info="distribution_portal_state == 'invited'" decoration-danger="distribution_portal_state == 'revoked'"/>
                             </group>
                         </group>
                         <div class="d-flex flex-wrap gap-2 mb-3">
@@ -50,6 +53,11 @@
                                     invisible="distribution_state == 'no_profile'"
                                     confirm="Se reiniciará la revisión y se suspenderá la compra, conservando datos y documentos."/>
                             <button name="action_distribution_open_profile" type="object" string="Seguimiento del expediente"/>
+                            <button name="action_distribution_portal_invite" type="object" string="Invitar al portal"
+                                    invisible="distribution_portal_state != 'none'"
+                                    confirm="Se creará un usuario portal y se enviará una invitación por email al cliente."/>
+                            <button name="action_distribution_portal_invite" type="object" string="Reenviar invitación"
+                                    invisible="distribution_portal_state != 'invited'"/>
                         </div>
                         <group string="Información fiscal">
                             <group>
