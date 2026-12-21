@@ -38,7 +38,7 @@ class TestHistoricalImport(TransactionCase):
         self.assertFalse(self.profile.current_permit_id)
         self.assertEqual(self.profile.historical_approved_by_id, self.reviewer)
         self.assertTrue(self.profile.historical_approved_at)
-        self.assertEqual(self.partner.with_company(self.company).property_product_pricelist, self.pricelist)
+        self.assertEqual(self.partner.with_company(self.company).specific_property_product_pricelist, self.pricelist)
         self.assertEqual(mails, self.env['mail.mail'].search_count([]))
         before = self.profile.historical_approved_at
         self.profile.with_user(self.reviewer).action_approve_historical_import()
