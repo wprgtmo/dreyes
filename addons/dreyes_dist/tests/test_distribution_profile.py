@@ -21,6 +21,8 @@ class TestDistributionProfile(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        # Distributors are priced with pricelists: run with the feature enabled, as in production.
+        cls.env.ref("base.group_user").implied_ids = [(4, cls.env.ref("product.group_product_pricelist").id)]
         cls.company = cls.env["res.company"].create({"name": "Distribution Test"})
         cls.website = cls.env["website"].create({
             "name": "Distribution Test", "domain": "distribution-test.example.com",
@@ -263,6 +265,108 @@ class TestDistributionProfile(TransactionCase):
         self.profile.with_user(self.reviewer).action_approve()
         self.assertEqual(order.pricelist_id, self.pricelist)
         self.assertEqual(order.order_line.price_unit, 75.0)
+
+
+    def _approve(self):
+        self.profile.write({"state": "pending_approval"})
+        self.profile.with_user(self.reviewer).action_approve()
+        self.assertEqual(self.profile.state, "approved")
+
+    def test_losing_approval_withdraws_segment_pricelist_and_reprices_drafts(self):
+        default = self.env["product.pricelist"].create({"name": "Default Test", "company_id": self.company.id, "sequence": 1})
+        manual = self.env["product.pricelist"].create({"name": "Manual Test", "company_id": self.company.id})
+        product = self.env["product.product"].create({"name": "Segment product", "list_price": 100.0})
+        for pricelist, price in ((self.pricelist, 75.0), (manual, 60.0)):
+            self.env["product.pricelist.item"].create({
+                "pricelist_id": pricelist.id, "product_id": product.id,
+                "applied_on": "0_product_variant", "compute_price": "fixed", "fixed_price": price,
+            })
+        Order = self.env["sale.order"].with_company(self.company)
+        partner = self.partner.with_company(self.company)
+        other_segment = self.env["dreyes.market.segment"].create({
+            "name": "Other segment", "company_id": self.company.id,
+            "pricelist_id": self.env["product.pricelist"].create({"name": "Other Test", "company_id": self.company.id}).id,
+        })
+
+        def corrections():
+            self.profile.correction_reason = "Fix the permit."
+            self.profile.with_user(self.reviewer).action_request_corrections()
+
+        def portal_edit():
+            # The portal saves an approved profile back to review (controllers/main.py).
+            self.profile.sudo().write({"state": "under_review", "approved_at": False, "approved_by_id": False})
+
+        def segment_change():
+            self.profile.segment_id = other_segment
+
+        for name, lose_approval in (("corrections", corrections), ("portal edit", portal_edit), ("segment", segment_change)):
+            with self.subTest(name):
+                self.profile.segment_id = self.segment
+                self._approve()
+                self.assertEqual(partner.specific_property_product_pricelist, self.pricelist)
+                line = [(0, 0, {"product_id": product.id, "product_uom_qty": 1})]
+                cart = Order.create({"partner_id": self.partner.id, "company_id": self.company.id,
+                                     "website_id": self.website.id, "order_line": line})
+                quote = Order.create({"partner_id": self.partner.id, "company_id": self.company.id, "order_line": line})
+                kept = Order.create({"partner_id": self.partner.id, "company_id": self.company.id,
+                                     "pricelist_id": manual.id, "order_line": line})
+                self.assertEqual((cart | quote).order_line.mapped("price_unit"), [75.0, 75.0])
+
+                lose_approval()
+
+                self.assertNotEqual(self.profile.state, "approved")
+                self.assertFalse(partner.specific_property_product_pricelist)
+                self.assertEqual(partner.property_product_pricelist, default)
+                # The cart is repriced at once.
+                self.assertEqual(cart.pricelist_id, default)
+                self.assertEqual(cart.order_line.price_unit, 100.0)
+                # The backend quotation keeps its prices until the salesperson updates them.
+                self.assertEqual(quote.pricelist_id, default)
+                self.assertEqual(quote.order_line.price_unit, 75.0)
+                self.assertTrue(quote.show_update_pricelist)
+                self.assertEqual(kept.pricelist_id, manual)
+                self.assertEqual(kept.order_line.price_unit, 60.0)
+                (cart | quote | kept).unlink()
+
+    def test_approval_moves_backend_quotes_without_touching_manual_prices(self):
+        default = self.env["product.pricelist"].create({"name": "Default Test", "company_id": self.company.id, "sequence": 1})
+        promo = self.env["product.pricelist"].create({"name": "Promo Test", "company_id": self.company.id})
+        product = self.env["product.product"].create({"name": "Quoted product", "list_price": 100.0})
+        Order = self.env["sale.order"].with_company(self.company)
+        line = [(0, 0, {"product_id": product.id, "product_uom_qty": 1, "price_unit": 90.0, "discount": 10.0})]
+        quote = Order.create({"partner_id": self.partner.id, "company_id": self.company.id, "order_line": line})
+        self.assertEqual(quote.pricelist_id, default)
+        promo_quote = Order.create({"partner_id": self.partner.id, "company_id": self.company.id,
+                                    "pricelist_id": promo.id, "order_line": line})
+        self._approve()
+        self.assertEqual(quote.pricelist_id, self.pricelist)
+        self.assertTrue(quote.show_update_pricelist)
+        self.assertEqual((quote.order_line.price_unit, quote.order_line.discount), (90.0, 10.0))
+        self.assertEqual(promo_quote.pricelist_id, promo)
+        self.assertFalse(promo_quote.show_update_pricelist)
+
+    def test_losing_approval_keeps_orders_when_segment_pricelist_is_the_default(self):
+        self.pricelist.sequence = 0
+        partner = self.partner.with_company(self.company)
+        self.assertEqual(partner.property_product_pricelist, self.pricelist)
+        self._approve()
+        cart = self.env["sale.order"].with_company(self.company).create({
+            "partner_id": self.partner.id, "company_id": self.company.id, "website_id": self.website.id,
+            "order_line": [(0, 0, {"product_id": self.env["product.product"].create({"name": "P", "list_price": 10.0}).id})],
+        })
+        self.profile.correction_reason = "Fix the permit."
+        self.profile.with_user(self.reviewer).action_request_corrections()
+        self.assertFalse(partner.specific_property_product_pricelist)
+        self.assertEqual(cart.pricelist_id, self.pricelist)
+
+    def test_losing_approval_keeps_a_pricelist_set_by_hand(self):
+        manual = self.env["product.pricelist"].create({"name": "Hand-picked", "company_id": self.company.id})
+        self._approve()
+        partner = self.partner.with_company(self.company)
+        partner.specific_property_product_pricelist = manual
+        self.profile.correction_reason = "Fix the permit."
+        self.profile.with_user(self.reviewer).action_request_corrections()
+        self.assertEqual(partner.specific_property_product_pricelist, manual)
 
 
 @tagged("post_install", "-at_install")

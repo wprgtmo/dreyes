@@ -470,3 +470,24 @@ class TestDistributionPipeline(TransactionCase):
         with self.assertRaisesRegex(UserError, 'fue revocado'):
             customer.action_distribution_portal_invite()
         self.assertFalse(user.active)
+
+    def test_reviewer_actions_that_drop_approval_withdraw_the_segment_pricelist(self):
+        partner = self.partner.with_company(self.company)
+        card = self._card()
+
+        def upload_permit():
+            action = card.action_dist_upload()
+            card.env['dreyes.distributor.permit.upload'].create({
+                'profile_id': action['context']['default_profile_id'], 'filename': 'new.pdf',
+                'file': base64.b64encode(b'%PDF-1.4 new')}).action_upload()
+
+        for name, lose_approval in (('reset', card.action_dist_reset), ('review', card.action_dist_review),
+                                    ('permit', upload_permit)):
+            with self.subTest(name):
+                if self.profile.state != 'under_review':
+                    card.action_dist_review()
+                card.action_dist_mark_reviewed(); card.action_dist_approve()
+                self.assertEqual(partner.specific_property_product_pricelist, self.pricelist)
+                lose_approval()
+                self.assertNotEqual(self.profile.state, 'approved')
+                self.assertFalse(partner.specific_property_product_pricelist)

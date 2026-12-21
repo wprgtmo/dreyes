@@ -204,7 +204,6 @@ class DreyesDistributorProfile(models.Model):
                 "state": "approved", "approved_at": fields.Datetime.now(),
                 "approved_by_id": self.env.user.id, "correction_reason": False,
             })
-            profile._activate_pricelist()
             profile.notify_customer(_("Cuenta de distribución aprobada"), _("Su cuenta fue aprobada. Ya puede consultar precios y comprar."))
 
     def action_request_corrections(self):
@@ -218,18 +217,62 @@ class DreyesDistributorProfile(models.Model):
                 _("Revise su perfil. Correcciones solicitadas: %s") % profile.correction_reason,
             )
 
+    def _dreyes_draft_orders(self, partner):
+        """Draft quotations and carts of the customer in the profile's company."""
+        self.ensure_one()
+        return self.env["sale.order"].sudo().search([
+            ("partner_id", "child_of", partner.id), ("state", "=", "draft"),
+            ("company_id", "=", self.company_id.id),
+        ])
+
+    @staticmethod
+    def _dreyes_switch_order_pricelist(order, pricelist):
+        """Move a draft order to ``pricelist``.
+
+        Website carts are repriced at once. Backend quotations may carry negotiated
+        prices or discounts, so they only get the native "Actualizar precios" warning
+        and the salesperson decides.
+        """
+        order.pricelist_id = pricelist
+        if order.website_id:
+            order._recompute_cart()
+        elif order.order_line:
+            order.show_update_pricelist = True
+
     def _activate_pricelist(self):
         for profile in self.filtered("can_purchase"):
             pricelist = profile.segment_id.pricelist_id
             commercial_partner = profile.partner_id.commercial_partner_id.sudo().with_company(profile.company_id)
-            commercial_partner.property_product_pricelist = pricelist
-            orders = self.env["sale.order"].sudo().search([
-                ("partner_id", "child_of", commercial_partner.id), ("state", "=", "draft"),
-                ("website_id.company_id", "=", profile.company_id.id),
-            ])
-            for order in orders:
-                order.pricelist_id = pricelist
-                order._recompute_cart()
+            previous = commercial_partner.property_product_pricelist
+            # Store it on the customer even when it is also the default pricelist, so that
+            # losing the approval knows exactly what to withdraw.
+            commercial_partner.specific_property_product_pricelist = pricelist
+            for order in profile._dreyes_draft_orders(commercial_partner):
+                # A pricelist picked by hand on a backend quotation is kept.
+                if order.pricelist_id != pricelist and (order.website_id or order.pricelist_id in (previous, order.pricelist_id.browse())):
+                    self._dreyes_switch_order_pricelist(order, pricelist)
+
+    def _deactivate_pricelist(self, granted):
+        """Withdraw the segment pricelist an approval granted (``granted``: profile id -> pricelist).
+
+        Only the granted pricelist is removed: a pricelist set by hand on the customer or
+        on an order is kept. The customer falls back to the default pricelist, and draft
+        carts and quotations priced with the granted pricelist move to it. When the
+        default is the granted pricelist itself (it is everyone's pricelist), orders
+        keep it.
+        """
+        for profile in self:
+            pricelist = granted.get(profile.id)
+            if not pricelist:
+                continue
+            partner = profile.partner_id.commercial_partner_id.sudo().with_company(profile.company_id)
+            if partner.specific_property_product_pricelist == pricelist:
+                partner.specific_property_product_pricelist = False
+            fallback = partner.property_product_pricelist
+            if not fallback or fallback == pricelist:
+                continue
+            for order in profile._dreyes_draft_orders(partner).filtered(lambda o: o.pricelist_id == pricelist):
+                self._dreyes_switch_order_pricelist(order, fallback)
 
     @api.model
     def _dreyes_is_internal_partner(self, partner):
@@ -251,7 +294,9 @@ class DreyesDistributorProfile(models.Model):
         if vals.get("partner_id"):
             self._dreyes_check_not_internal([vals["partner_id"]])
         segment_changed = "segment_id" in vals
-        previously_approved = self.filtered(lambda p: p.state == "approved") if segment_changed else self.browse()
+        approval_may_change = segment_changed or "state" in vals
+        previously_approved = self.filtered(lambda p: p.state == "approved") if approval_may_change else self.browse()
+        granted = {profile.id: profile.segment_id.pricelist_id for profile in previously_approved}
         result = super().write(vals)
         if segment_changed:
             demoted = previously_approved.filtered(lambda p: p.state == "approved")
@@ -259,6 +304,11 @@ class DreyesDistributorProfile(models.Model):
                 super(DreyesDistributorProfile, demoted).write({
                     "state": "pending_approval", "approved_at": False, "approved_by_id": False,
                 })
+        if approval_may_change:
+            # Single place that follows the approval: grant the segment pricelist on
+            # entering "approved", withdraw it on leaving, whatever the action.
+            previously_approved.filtered(lambda p: p.state != "approved")._deactivate_pricelist(granted)
+            (self - previously_approved).filtered(lambda p: p.state == "approved")._activate_pricelist()
         return result
 
 
