@@ -22,7 +22,7 @@
 
                         <div class="dc-home-hero__stats">
                             <div class="dc-stat-chip">
-                                <span class="dc-stat-chip__label">Ventas recientes</span>
+                                <span class="dc-stat-chip__label">Total compras</span>
                                 <strong><t t-esc="dreyes_client_total_sales_text or '$0.00'"/></strong>
                             </div>
                             <div class="dc-stat-chip">
