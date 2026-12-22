@@ -102,12 +102,14 @@ class TestDistributionProfile(TransactionCase):
         self.assertEqual(self.partner.street, original_street)
         self.assertFalse(self.profile.company_logo)
 
-    def test_saving_profile_under_review_queues_reviewer_notification(self):
-        previous = self.env["mail.mail"].search([])
+    def test_saving_profile_under_review_notifies_reviewers_in_the_chatter(self):
         self._save_portal_address(profile_state="under_review", street="Updated address")
-        notification = self.env["mail.mail"].search([]) - previous
-        self.assertTrue(notification)
-        self.assertIn(self.reviewer.email, ",".join(notification.mapped("email_to")))
+        message = self.profile.message_ids[:1]
+        self.assertEqual(message.subtype_id, self.env.ref("mail.mt_note"))
+        self.assertEqual(message.subject, "Perfil modificado durante la revisión")
+        self.assertIn("actualizó su expediente", message.body)
+        self.assertIn(self.reviewer.partner_id, message.notified_partner_ids)
+        self.assertNotIn(self.partner, message.notified_partner_ids)
         self.assertEqual(self.partner.street, "Updated address")
 
     def test_reviewer_notifications_include_inherited_group_members(self):
@@ -120,9 +122,9 @@ class TestDistributionProfile(TransactionCase):
             "email": "inherited-reviewer@example.com", "company_id": self.company.id,
             "company_ids": [(6, 0, [self.company.id])], "group_ids": [(6, 0, group.ids)],
         })
-        self.assertIn(user.email, self.profile._reviewer_emails())
+        self.assertIn(user.partner_id, self.profile._reviewer_partners())
         user.active = False
-        self.assertNotIn(user.email, self.profile._reviewer_emails())
+        self.assertNotIn(user.partner_id, self.profile._reviewer_partners())
 
     def test_portal_country_is_always_usa(self):
         self._save_portal_address(
@@ -461,9 +463,68 @@ class TestDistributionProfile(TransactionCase):
         company.email = "office@notify.example"
         self.partner.email = "ana@notify.example"
         mails = self.env["mail.mail"].search([])
-        self.profile.notify_customer("Subject", "Body")
+        self.profile.correction_reason = "Falta el EIN"
+        self.profile.notify_customer("dreyes_dist.mail_template_profile_corrections")
+        message = self.profile.message_ids[:1]
+        self.assertEqual(message.subtype_id, self.env.ref("dreyes_dist.mt_profile_customer_notice"))
+        self.assertEqual(message.subject, "Correcciones requeridas en su perfil")
+        self.assertIn("Falta el EIN", message.body)
+        self.assertEqual(message.notified_partner_ids, self.partner | company)
+        self.assertNotIn(self.reviewer.partner_id, message.notified_partner_ids)
+        sent = (self.env["mail.mail"].search([]) - mails).recipient_ids
+        self.assertEqual(sent, self.partner | company)
+
+    def test_customer_notices_come_from_the_company_and_skip_internal_followers(self):
+        self.company.email = "office@company.example"
+        self.profile.message_subscribe(partner_ids=self.reviewer.partner_id.ids)
+        mails = self.env["mail.mail"].search([])
+        self.profile.with_user(self.reviewer).notify_customer("dreyes_dist.mail_template_profile_approved")
+        message = self.profile.message_ids[:1]
+        self.assertEqual(message.author_id, self.reviewer.partner_id)
+        self.assertNotIn(self.reviewer.partner_id, message.notified_partner_ids)
         mail = self.env["mail.mail"].search([]) - mails
-        self.assertEqual(mail.email_to, "ana@notify.example,office@notify.example")
+        self.assertIn("office@company.example", mail.email_from)
+        self.assertEqual(mail.recipient_ids, self.partner)
+
+    def test_customer_notification_sent_once_when_person_and_company_share_the_email(self):
+        company = self.partner._dreyes_promote_to_company("Same Mail LLC")
+        company.email = self.partner.email
+        self.profile.notify_customer("dreyes_dist.mail_template_profile_approved")
+        self.assertEqual(self.profile.message_ids[:1].notified_partner_ids, self.partner)
+
+    def test_review_activity_goes_to_the_last_reviewer_and_closes_on_approval(self):
+        activity_type = self.env.ref("dreyes_dist.mail_activity_type_profile_review")
+        # The CRM card carries it when dreyes_dist_clients is installed, else the profile.
+        holder = self.profile.sudo()._dreyes_review_holders()[-1]
+        reviews = lambda: self.env["mail.activity"].search([
+            ("res_model", "=", holder._name), ("res_id", "=", holder.id),
+            ("activity_type_id", "=", activity_type.id)])
+        self.profile.notify_reviewers("dreyes_dist.mail_template_review_submitted")
+        self.assertFalse(reviews(), "no reviewer has worked on the profile yet")
+        self.profile.with_user(self.reviewer).notify_customer("dreyes_dist.mail_template_profile_pending_approval")
+        self.profile.notify_reviewers("dreyes_dist.mail_template_review_modified")
+        self.profile.notify_reviewers("dreyes_dist.mail_template_review_updated")
+        self.assertEqual(reviews().user_id, self.reviewer)
+        self.assertEqual(len(reviews()), 1)
+        self.profile.state = "under_review"
+        self.profile.state = "no_profile"
+        self.assertFalse(reviews())
+
+    def test_default_reviewer_gets_the_review_of_a_new_profile(self):
+        activity_type = self.env.ref("dreyes_dist.mail_activity_type_profile_review")
+        holder = self.profile.sudo()._dreyes_review_target()
+        reviews = lambda: self.env["mail.activity"].search([
+            ("res_model", "=", holder._name), ("res_id", "=", holder.id),
+            ("activity_type_id", "=", activity_type.id)])
+        outsider = self.env["res.users"].with_context(no_reset_password=True).create({
+            "name": "Not a reviewer", "login": "not-reviewer-dist@example.com", "company_id": self.company.id,
+            "company_ids": [(6, 0, [self.company.id])], "group_ids": [(6, 0, self.env.ref("base.group_user").ids)]})
+        self.company.dreyes_default_reviewer_id = outsider
+        self.profile.notify_reviewers("dreyes_dist.mail_template_review_submitted")
+        self.assertFalse(reviews(), "only an active reviewer can get the review")
+        self.company.dreyes_default_reviewer_id = self.reviewer
+        self.profile.notify_reviewers("dreyes_dist.mail_template_review_submitted")
+        self.assertEqual(reviews().user_id, self.reviewer)
 
     def test_contact_model_migration(self):
         Partner = self.env["res.partner"]

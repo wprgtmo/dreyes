@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 import re
 
-from markupsafe import Markup, escape
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
@@ -160,29 +159,100 @@ class DreyesDistributorProfile(models.Model):
         ]
         return [label for value, label in values if not value]
 
-    def _notify(self, recipients, subject, body):
-        emails = ",".join(filter(None, recipients))
-        if emails:
-            self.env["mail.mail"].sudo().create({
-                "subject": subject, "body_html": Markup("<p>%s</p>") % escape(body), "email_to": emails,
-                "email_from": self.company_id.email or self.env.user.email_formatted or "noreply@localhost",
-            })
+    REVIEW_ACTIVITY = "dreyes_dist.mail_activity_type_profile_review"
 
-    def _reviewer_emails(self):
+    def _reviewer_partners(self):
+        """Partners of the active reviewers of the profile's company, computed at each notice."""
         group = self.env.ref("dreyes_dist.group_distribution_reviewer")
         return group.all_user_ids.filtered(
-            lambda user: user.active and self.company_id in user.company_ids
-        ).mapped("partner_id.email")
+            lambda user: user.active and not user.share and self.company_id in user.company_ids
+        ).partner_id
 
-    def notify_reviewers(self, subject, message):
-        for profile in self:
-            profile._notify(profile._reviewer_emails(), subject, message)
+    def _dreyes_customer_partners(self):
+        """The person and the company (the "Correo" edited on the client form), one per email."""
+        self.ensure_one()
+        partners, emails = self.env["res.partner"], set()
+        for partner in self._dreyes_primary_contact() | self.partner_id:
+            if partner.email_normalized and partner.email_normalized not in emails:
+                emails.add(partner.email_normalized)
+                partners |= partner
+        return partners
 
-    def notify_customer(self, subject, message):
+    def _dreyes_post_notice(self, template_xmlid, partners, subtype_xmlid):
+        """Post the template on the profile's chatter, notifying ``partners``."""
+        self.ensure_one()
+        template = self.env.ref(template_xmlid)
+        # The template's sender (the company) is kept, but the message is authored by
+        # whoever acted: Odoo would otherwise make the sender's partner the author.
+        email_from = template.email_from and template._render_field("email_from", self.ids)[self.id]
+        message = self.message_post_with_source(
+            template, message_type="comment", subtype_xmlid=subtype_xmlid,
+            partner_ids=[Command.set(partners.ids)],
+            author_id=self.env.user.partner_id.id,
+            email_from=email_from or self.env.user.email_formatted,
+        )
+        self._dreyes_after_notice(message)
+        return message
+
+    def _dreyes_after_notice(self, message):
+        """Hook: called with every notice posted on the profile."""
+
+    def notify_reviewers(self, template_xmlid):
+        """Internal note for the current reviewers, plus a review activity."""
         for profile in self:
-            # The person and the company (the "Correo" edited on the client form).
-            emails = {profile._dreyes_primary_contact().email, profile.partner_id.email} - {False, ""}
-            profile._notify(sorted(emails), subject, message)
+            profile.sudo()._dreyes_post_notice(template_xmlid, profile._reviewer_partners(), "mail.mt_note")
+            profile.sudo()._dreyes_schedule_review()
+
+    def notify_customer(self, template_xmlid):
+        for profile in self:
+            partners = profile._dreyes_customer_partners()
+            if partners:
+                # Own subtype: followers are not subscribed to it, only the customer is notified.
+                profile._dreyes_post_notice(template_xmlid, partners, "dreyes_dist.mt_profile_customer_notice")
+
+    # Review activity -------------------------------------------------------
+
+    def _dreyes_review_holders(self):
+        """Every record that may carry the review activity."""
+        return [self]
+
+    def _dreyes_review_target(self):
+        """Record that gets a new review activity."""
+        return self
+
+    def _dreyes_reviewer_user(self, user):
+        """``user`` if it is an active reviewer of the profile's company, else empty."""
+        self.ensure_one()
+        return user.filtered(lambda u: u.active and u.partner_id in self._reviewer_partners())[:1]
+
+    def _dreyes_review_user(self):
+        """Reviewer who last wrote to the customer, else the company's default reviewer."""
+        self.ensure_one()
+        message = self.env["mail.message"].sudo().search([
+            ("model", "=", self._name), ("res_id", "=", self.id),
+            ("message_type", "=", "comment"), ("author_id", "in", self._reviewer_partners().ids),
+        ], order="id desc", limit=1)
+        return (self._dreyes_reviewer_user(message.author_id.user_ids)
+                or self._dreyes_reviewer_user(self.company_id.sudo().dreyes_default_reviewer_id))
+
+    def _dreyes_schedule_review(self):
+        self.ensure_one()
+        activity_type = self.env.ref(self.REVIEW_ACTIVITY)
+        if any(self.env["mail.activity"].sudo().search_count([
+            ("res_model", "=", holder._name), ("res_id", "in", holder.ids), ("activity_type_id", "=", activity_type.id),
+        ], limit=1) for holder in self._dreyes_review_holders()):
+            return
+        user = self._dreyes_review_user()
+        if user:
+            self._dreyes_review_target().activity_schedule(
+                self.REVIEW_ACTIVITY, user_id=user.id,
+                note=_("Expediente de %s", self.legal_business_name or self.partner_id.name),
+            )
+
+    def _dreyes_close_review(self):
+        for profile in self.sudo():
+            for holder in profile._dreyes_review_holders():
+                holder.activity_feedback([self.REVIEW_ACTIVITY])
 
     def action_mark_reviewed(self):
         self._check_reviewer()
@@ -198,7 +268,7 @@ class DreyesDistributorProfile(models.Model):
                 "state": "pending_approval", "reviewed_at": fields.Datetime.now(),
                 "reviewed_by_id": self.env.user.id, "correction_reason": False,
             })
-            profile.notify_customer(_("Perfil pendiente de aprobación"), _("Su perfil fue revisado y está pendiente de aprobación final."))
+            profile.notify_customer("dreyes_dist.mail_template_profile_pending_approval")
 
     def action_approve(self):
         self._check_reviewer()
@@ -211,7 +281,7 @@ class DreyesDistributorProfile(models.Model):
                 "state": "approved", "approved_at": fields.Datetime.now(),
                 "approved_by_id": self.env.user.id, "correction_reason": False,
             })
-            profile.notify_customer(_("Cuenta de distribución aprobada"), _("Su cuenta fue aprobada. Ya puede consultar precios y comprar."))
+            profile.notify_customer("dreyes_dist.mail_template_profile_approved")
 
     def action_request_corrections(self):
         self._check_reviewer()
@@ -219,10 +289,7 @@ class DreyesDistributorProfile(models.Model):
             if not (profile.correction_reason or "").strip():
                 raise UserError(_("Escriba las correcciones solicitadas antes de devolver el expediente."))
             profile.write({"state": "no_profile", "approved_at": False, "approved_by_id": False})
-            profile.notify_customer(
-                _("Correcciones requeridas en su perfil"),
-                _("Revise su perfil. Correcciones solicitadas: %s") % profile.correction_reason,
-            )
+            profile.notify_customer("dreyes_dist.mail_template_profile_corrections")
 
     def _dreyes_draft_orders(self, partner):
         """Draft quotations and carts of the customer in the profile's company."""
@@ -471,6 +538,8 @@ class DreyesDistributorProfile(models.Model):
             # entering "approved", withdraw it on leaving, whatever the action.
             previously_approved.filtered(lambda p: p.state != "approved")._deactivate_pricelist(granted)
             (self - previously_approved).filtered(lambda p: p.state == "approved")._activate_pricelist()
+        if vals.get("state") in ("approved", "no_profile"):
+            self._dreyes_close_review()
         return result
 
 
