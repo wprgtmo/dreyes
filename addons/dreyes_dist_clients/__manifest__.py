@@ -2,7 +2,7 @@
 {
     "name": "DReyes Distribution CRM",
     "summary": "Gestión de distribuidores integrada en las fichas nativas del CRM.",
-    "version": "19.0.1.8.0",
+    "version": "19.0.1.9.0",
     "author": "Wilfredo",
     "website": "https://dreyeslatinmarket.com",
     "category": "DReyes/Distribution",

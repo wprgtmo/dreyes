@@ -9,6 +9,7 @@ from lxml import html
 from PIL import Image
 from werkzeug.datastructures import FileStorage
 
+from odoo import http
 from odoo.exceptions import UserError, ValidationError
 from odoo.tests import HttpCase, TransactionCase, tagged
 
@@ -369,6 +370,142 @@ class TestDistributionProfile(TransactionCase):
         self.assertEqual(partner.specific_property_product_pricelist, manual)
 
 
+    # -- Company + person contact model (#6) ---------------------------------------
+
+    def _save_as_portal_user(self, user=None, profile=None, **post):
+        controller = DreyesDistProfile()
+        env = self.env(user=user or self.portal_user)
+        profile = profile or self.profile
+        mock_request = SimpleNamespace(env=env, httprequest=SimpleNamespace(files={}))
+        values = dict({
+            "first_name": "Ana", "last_name": "Buyer", "email": "buyer@example.com",
+            "street": "9 Market St", "city": "Austin", "state_id": str(self.env.ref("base.state_us_43").id),
+            "zip": "78702", "phone": "+1 5125550199", "ein": "123456789", "tax_permit_number": "12345678901",
+        }, **post)
+        with (
+            patch("odoo.http.request", mock_request),
+            patch("odoo.addons.dreyes_dist.controllers.main.request", mock_request),
+            patch.object(controller, "_read_upload", return_value=False),
+        ):
+            controller._save(profile.sudo(), values)
+
+    def test_portal_profile_with_legal_name_creates_the_customer_company(self):
+        person = self.partner
+        self.assertEqual(self.profile.partner_id, person)
+        self._save_as_portal_user(legal_business_name="Buyer Foods LLC")
+
+        company = self.profile.partner_id
+        self.assertTrue(company.is_company)
+        self.assertEqual(company.name, "Buyer Foods LLC")
+        self.assertEqual(person.parent_id, company)
+        self.assertEqual(person.commercial_partner_id, company)
+        self.assertEqual((person.name, person.first_name, person.last_name), ("Ana Buyer", "Ana", "Buyer"))
+        self.assertEqual((company.street, company.zip, company.phone), ("9 Market St", "78702", "+1 5125550199"))
+        self.assertEqual(person.street, "9 Market St")  # contacts follow the company address
+        self.assertEqual(company.email, "buyer@example.com")
+        self.assertEqual((self.profile.contact_first_name, self.profile.contact_last_name), ("Ana", "Buyer"))
+        self.assertTrue(self.profile.is_complete)
+        self.assertEqual(self.website.with_user(self.portal_user)._dreyes_current_profile(create=True), self.profile)
+
+        self._save_as_portal_user(legal_business_name="Buyer Foods Group LLC", first_name="Ana María")
+        self.assertEqual(self.profile.partner_id, company)
+        self.assertEqual(company.name, "Buyer Foods Group LLC")
+        self.assertEqual(person.name, "Ana María Buyer")
+        self.assertFalse(company.first_name)
+
+    def test_portal_profile_without_legal_name_keeps_the_person(self):
+        self._save_as_portal_user(legal_business_name="")
+        self.assertEqual(self.profile.partner_id, self.partner)
+        self.assertFalse(self.partner.parent_id)
+        self.assertEqual(self.partner.street, "9 Market St")
+
+    def test_promotion_moves_the_approved_pricelist_to_the_company(self):
+        self._approve()
+        person = self.partner.with_company(self.company)
+        self.assertEqual(person.specific_property_product_pricelist, self.pricelist)
+        company = self.partner._dreyes_promote_to_company("Buyer Promoted LLC")
+        self.assertEqual(self.profile.partner_id, company)
+        self.assertEqual(self.profile.state, "approved")
+        self.assertEqual(company.with_company(self.company).specific_property_product_pricelist, self.pricelist)
+        self.assertEqual(person.specific_property_product_pricelist, self.pricelist)  # synced from the company
+
+    def test_portal_user_created_on_the_company_keeps_the_company_name(self):
+        company = self.env["res.partner"].create({"name": "Acme LLC", "is_company": True, "email": "acme@example.com"})
+        profile = self.env["dreyes.distributor.profile"].create({
+            "partner_id": company.id, "company_id": self.company.id, "website_id": self.website.id,
+            "legal_business_name": "Acme LLC"})
+        user = self.env["res.users"].with_context(no_reset_password=True).create({
+            "name": "Acme LLC", "login": "acme-company-user@example.com", "partner_id": company.id,
+            "company_id": self.company.id, "company_ids": [(6, 0, [self.company.id])],
+            "group_ids": [(6, 0, [self.env.ref("base.group_portal").id])]})
+        self._save_as_portal_user(user=user, profile=profile, legal_business_name="Acme LLC", email="ana@acme.example")
+        self.assertEqual(company.name, "Acme LLC")
+        self.assertFalse(company.first_name)
+        contact = profile._dreyes_primary_contact()
+        self.assertEqual(contact.parent_id, company)
+        self.assertEqual((contact.name, contact.email), ("Ana Buyer", "ana@acme.example"))
+        self.assertEqual(company.street, "9 Market St")
+
+    def test_promotion_keeps_the_commercial_data_of_the_person(self):
+        manual = self.env["product.pricelist"].create({"name": "Person pricelist", "company_id": self.company.id})
+        person = self.partner.with_company(self.company)
+        person.write({"vat": "US-123", "specific_property_product_pricelist": manual.id})
+        company = self.partner._dreyes_promote_to_company("Commercial Data LLC")
+        self.assertEqual(company.vat, "US-123")
+        self.assertEqual(company.with_company(self.company).specific_property_product_pricelist, manual)
+        self.assertEqual(person.vat, "US-123")
+        self.assertEqual(person.specific_property_product_pricelist, manual)
+
+    def test_customer_notifications_reach_the_person_and_the_company(self):
+        company = self.partner._dreyes_promote_to_company("Notify LLC")
+        company.email = "office@notify.example"
+        self.partner.email = "ana@notify.example"
+        mails = self.env["mail.mail"].search([])
+        self.profile.notify_customer("Subject", "Body")
+        mail = self.env["mail.mail"].search([]) - mails
+        self.assertEqual(mail.email_to, "ana@notify.example,office@notify.example")
+
+    def test_contact_model_migration(self):
+        Partner = self.env["res.partner"]
+        Profile = self.env["dreyes.distributor.profile"]
+
+        def profile_for(partner, **vals):
+            return Profile.create(dict({"partner_id": partner.id, "company_id": self.company.id,
+                                        "website_id": self.website.id}, **vals))
+
+        person = Partner.create({"name": "Legacy Person", "first_name": "Leo", "last_name": "Person"})
+        person_profile = profile_for(person, legal_business_name="Legacy Person LLC")
+        unnamed = Partner.create({"name": "No Legal Name"})
+        unnamed_profile = profile_for(unnamed)
+        bare = Partner.create({"name": "Bare Co", "is_company": True, "first_name": "Bea", "last_name": "Bare",
+                               "email": "bare@example.com"})
+        profile_for(bare)
+        nameless = Partner.create({"name": "Nameless Co", "is_company": True, "first_name": "Nia", "last_name": "Less"})
+        nameless_contact = Partner.create({"name": "Front desk", "parent_id": nameless.id})
+        profile_for(nameless)
+        named = Partner.create({"name": "Named Co", "is_company": True, "first_name": "Old", "last_name": "Names"})
+        named_contact = Partner.create({"name": "Real Person", "parent_id": named.id, "first_name": "Real", "last_name": "Person"})
+        profile_for(named)
+        hooked = Partner.create({"name": "Hooked Person"})
+        hooked_profile = profile_for(hooked, legal_business_name=" hooked person ")  # copied by the install hook
+
+        Profile._dreyes_migrate_contact_model()
+        Profile._dreyes_migrate_contact_model()  # idempotent
+
+        self.assertTrue(person_profile.partner_id.is_company)
+        self.assertEqual(person_profile.partner_id.name, "Legacy Person LLC")
+        self.assertEqual(person.parent_id, person_profile.partner_id)
+        self.assertEqual(unnamed_profile.partner_id, unnamed)
+        self.assertEqual(len(bare.child_ids), 1)
+        self.assertEqual((bare.child_ids.name, bare.child_ids.email), ("Bea Bare", "bare@example.com"))
+        self.assertEqual((nameless_contact.first_name, nameless_contact.last_name), ("Nia", "Less"))
+        self.assertEqual(nameless_contact.name, "Front desk")
+        self.assertEqual((named_contact.first_name, named_contact.last_name), ("Real", "Person"))
+        self.assertEqual(len(named.child_ids), 1)
+        self.assertEqual(hooked_profile.partner_id, hooked)
+        self.assertFalse(hooked.parent_id)
+
+
 @tagged("post_install", "-at_install")
 class TestDistributionPortal(HttpCase):
     @classmethod
@@ -392,6 +529,97 @@ class TestDistributionPortal(HttpCase):
             "company_ids": [(6, 0, [cls.website.company_id.id])],
             "group_ids": [(6, 0, [cls.env.ref("base.group_portal").id])],
         })
+
+    def test_signup_with_a_backend_customer_email_sends_the_invitation(self):
+        self.env["ir.config_parameter"].sudo().set_param("auth_signup.invitation_scope", "b2c")
+        self.authenticate(None, None)
+        customer = self.env["res.partner"].create({
+            "name": "Backend Customer LLC", "is_company": True, "email": "backend-customer@example.com",
+            "first_name": "Bo", "last_name": "Backend", "company_id": self.website.company_id.id,
+        })
+        profile = self.env["dreyes.distributor.profile"].create({
+            "partner_id": customer.id, "company_id": self.website.company_id.id, "website_id": self.website.id,
+        })
+        Users = self.env["res.users"].with_context(active_test=False)
+        partners_before = self.env["res.partner"].search_count([])
+        data = {
+            "login": "Backend-Customer@example.com", "name": "Someone", "password": "Signup-Test-123",
+            "confirm_password": "Signup-Test-123", "csrf_token": http.Request.csrf_token(self),
+        }
+        response = self.url_open("/web/signup", data=data)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("le enviamos un email", response.text)
+        user = Users.search([("login", "=", "backend-customer@example.com")])
+        self.assertEqual(len(user), 1)
+        self.assertTrue(user._is_portal())
+        self.assertEqual(user.partner_id.parent_id, customer)
+        self.assertEqual(user.partner_id.name, "Bo Backend")
+        self.assertFalse(user.login_date)  # nobody is signed in: the email owner activates it
+        self.assertEqual(self.env["res.partner"].search_count([]), partners_before + 1)
+        self.assertIn("backend-customer@example.com", profile.message_ids[0].body)
+
+        # Signing up again: the account now exists and the native message applies.
+        response = self.url_open("/web/signup", data=dict(data, csrf_token=http.Request.csrf_token(self)))
+        self.assertNotIn("le enviamos un email", response.text)
+        self.assertEqual(len(Users.search([("login", "=", "backend-customer@example.com")])), 1)
+
+    def _signup(self, login):
+        return self.url_open("/web/signup", data={
+            "login": login, "name": "Visitor", "password": "Signup-Test-123",
+            "confirm_password": "Signup-Test-123", "csrf_token": http.Request.csrf_token(self),
+        })
+
+    def test_signup_never_attaches_to_a_customer_whose_emails_users_control(self):
+        """A portal customer plants someone else's email on its company or a delivery
+        address: that person's sign-up must create an independent account."""
+        self.env["ir.config_parameter"].sudo().set_param("auth_signup.invitation_scope", "b2c")
+        self.authenticate(None, None)
+        company_id = self.website.company_id.id
+        attacker = self.env["res.partner"].create({
+            "name": "Attacker LLC", "is_company": True, "email": "victim@example.com", "company_id": company_id})
+        self.env["res.partner"].create({"name": "Drop", "parent_id": attacker.id, "type": "delivery",
+                                        "email": "victim2@example.com"})
+        attacker_person = self.env["res.partner"].create({"name": "Attacker", "parent_id": attacker.id,
+                                                          "email": "attacker@example.com"})
+        self.env["res.users"].with_context(no_reset_password=True).create({
+            "name": "Attacker", "login": "attacker@example.com", "partner_id": attacker_person.id,
+            "company_id": company_id, "company_ids": [(6, 0, [company_id])],
+            "group_ids": [(6, 0, [self.env.ref("base.group_portal").id])]})
+        self.env["dreyes.distributor.profile"].create({
+            "partner_id": attacker.id, "company_id": company_id, "website_id": self.website.id})
+        for login in ("victim@example.com", "victim2@example.com"):
+            with self.subTest(login):
+                self.authenticate(None, None)
+                response = self._signup(login)
+                self.assertNotIn("le enviamos un email", response.text)
+                victim = self.env["res.users"].search([("login", "=", login)])
+                self.assertEqual(len(victim), 1)
+                self.assertNotEqual(victim.partner_id.commercial_partner_id, attacker)
+
+    def test_failed_signup_invitation_leaves_nothing_behind(self):
+        self.env["ir.config_parameter"].sudo().set_param("auth_signup.invitation_scope", "b2c")
+        self.authenticate(None, None)
+        customer = self.env["res.partner"].create({
+            "name": "Failing LLC", "is_company": True, "email": "failing@example.com",
+            "company_id": self.website.company_id.id})
+        self.env["dreyes.distributor.profile"].create({
+            "partner_id": customer.id, "company_id": self.website.company_id.id, "website_id": self.website.id})
+        Profile = type(self.env["dreyes.distributor.profile"])
+        with patch.object(Profile, "_dreyes_invite_contact", side_effect=UserError("boom")):
+            response = self._signup("failing@example.com")
+        self.assertIn("Contáctenos", response.text)
+        self.assertFalse(customer.child_ids)
+        self.assertFalse(self.env["res.users"].with_context(active_test=False).search([("login", "=", "failing@example.com")]))
+
+    def test_signup_with_a_new_email_creates_the_account(self):
+        self.env["ir.config_parameter"].sudo().set_param("auth_signup.invitation_scope", "b2c")
+        self.authenticate(None, None)
+        response = self.url_open("/web/signup", data={
+            "login": "brand-new-dist@example.com", "name": "Brand New", "password": "Signup-Test-123",
+            "confirm_password": "Signup-Test-123", "csrf_token": http.Request.csrf_token(self),
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(self.env["res.users"].search([("login", "=", "brand-new-dist@example.com")]))
 
     def test_internal_user_browsing_distribution_site_gets_no_profile(self):
         admin = self.env.ref("base.user_admin")

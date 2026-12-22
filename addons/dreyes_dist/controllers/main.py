@@ -16,6 +16,7 @@ from odoo.addons.website_sale.models.website import PRICELIST_SESSION_CACHE_KEY
 from odoo.exceptions import UserError, ValidationError
 from odoo.http import content_disposition, request
 from ..models.website import PREVIEW_PRICELIST_SESSION_KEY
+from odoo.tools import email_normalize
 from odoo.tools.image import image_process
 
 
@@ -64,15 +65,61 @@ class DreyesDistPortalHome(DreyesDistRedirectMixin, DreyesPortalHome):
 class DreyesDistPortalSignup(DreyesDistRedirectMixin, DreyesPortalSignup):
     @http.route()
     def web_auth_signup(self, *args, **kw):
+        if request.httprequest.method == "POST" and self._is_extended_signup_enabled():
+            qcontext = self.get_auth_signup_qcontext()
+            if not qcontext.get("token") and qcontext.get("signup_enabled") and "error" not in qcontext:
+                response = self._dreyes_signup_existing_customer(qcontext)
+                if response:
+                    return response
         return super().web_auth_signup(*args, **kw)
+
+    def _dreyes_signup_existing_customer(self, qcontext):
+        """A customer registered from the backend signs up with its email.
+
+        Creating an account would duplicate the customer, and linking it directly would
+        let anyone claim a customer by typing its email. Instead the invitation is sent
+        to that address: only its owner can activate the access.
+        """
+        email = email_normalize(qcontext.get("login") or "")
+        profiles = request.website._dreyes_signup_customer_profiles(email)
+        if not profiles:
+            return None
+        Users = request.env["res.users"].sudo().with_context(active_test=False)
+        if Users.search_count([("login", "=", email)]):
+            return None  # The native flow reports the existing account.
+        message = _("Ya existe un cliente con el email %s. Contáctenos para recibir su acceso al portal.", email)
+        if len(profiles) == 1:
+            try:
+                # All or nothing: a failed invitation leaves no contact or email behind.
+                with request.env.cr.savepoint():
+                    profiles._dreyes_invite_contact(profiles._dreyes_portal_contact(email))
+                message = _("Ya es cliente: le enviamos un email a %s para activar su acceso al portal.", email)
+            except UserError:
+                pass
+        qcontext["message"] = message
+        return request.render("dreyes_dist.signup_existing_customer", qcontext)
 
 
 class DreyesDistProfile(http.Controller):
     def _profile(self):
         return request.website._dreyes_current_profile(create=True)
 
+    def _person(self, profile, create=False):
+        """The signed-in person: their own contact, or the customer while it is still a person.
+
+        A user created on the company itself (older invitations) has no person record:
+        its names and email live on the company's primary contact, created on save.
+        """
+        person = request.env.user.partner_id.sudo()
+        if person.commercial_partner_id != profile.partner_id:
+            person = profile.partner_id.sudo()
+        if person.is_company:
+            person = profile._dreyes_portal_contact() if create else (profile._dreyes_primary_contact() or person)
+        return person
+
     def _values(self, profile, error=None):
         partner = profile.partner_id
+        person = self._person(profile)
         country = request.env.ref("base.us")
         state_label = dict(profile._fields["state"].selection).get(profile.state)
         return {
@@ -82,12 +129,12 @@ class DreyesDistProfile(http.Controller):
             "legal_business_name": profile.legal_business_name or "",
             "ein_masked": "***-**-%s" % profile.ein[-4:] if profile.ein else "",
             "tax_permit_number": profile.tax_permit_number or "",
-            "first_name": partner.first_name or "", "last_name": partner.last_name or "",
-            "email": partner.email or request.env.user.login or "",
+            "first_name": person.first_name or "", "last_name": person.last_name or "",
+            "email": person.email or request.env.user.login or "",
             "street": partner.street or "", "street2": partner.street2 or "",
             "city": partner.city or "", "state_id": str(partner.state_id.id) if partner.state_id.country_id == country else "",
             "postal_code": partner.zip or "",
-            "phone": partner.phone or "", "join_community": partner.join_community,
+            "phone": partner.phone or "", "join_community": person.join_community,
             "company_logo": profile.company_logo,
             "states": request.env["res.country.state"].sudo().search([("country_id", "=", country.id)]),
             "error": error,
@@ -153,20 +200,37 @@ class DreyesDistProfile(http.Controller):
             if not state or state.country_id != country:
                 raise UserError(_("Seleccione un estado de USA."))
         phone_number = (post.get("phone") or "").strip()
-        partner_values = {
-            "first_name": (post.get("first_name") or "").strip(),
-            "last_name": (post.get("last_name") or "").strip(),
+        first_name = (post.get("first_name") or "").strip()
+        last_name = (post.get("last_name") or "").strip()
+        person_values = {
+            "first_name": first_name, "last_name": last_name,
             "email": (post.get("email") or "").strip(),
+            "join_community": bool(post.get("join_community")),
+        }
+        if first_name or last_name:
+            person_values["name"] = " ".join(filter(None, [first_name, last_name]))
+        company_values = {
             "street": (post.get("street") or "").strip(), "street2": (post.get("street2") or "").strip(),
             "city": (post.get("city") or "").strip(), "state_id": state_id,
             "zip": (post.get("zip") or "").strip(), "country_id": country.id,
             "phone": phone_number,
-            "join_community": bool(post.get("join_community")),
         }
+        legal_business_name = (post.get("legal_business_name") or "").strip()
         old_state = profile.state
-        profile.partner_id.sudo().write(partner_values)
+        person = self._person(profile, create=True)
+        person.write(person_values)
+        if legal_business_name and person == profile.partner_id:
+            # The registered person becomes the contact of the customer company.
+            person._dreyes_promote_to_company(legal_business_name)
+        company = profile.partner_id.sudo()
+        if company != person:
+            if legal_business_name:
+                company_values["name"] = legal_business_name
+            if not company.email:
+                company_values["email"] = person.email
+        company.write(company_values)
         profile_values = {
-            "legal_business_name": (post.get("legal_business_name") or "").strip(),
+            "legal_business_name": legal_business_name,
             "ein": ein, "tax_permit_number": permit_number,
         }
         if company_logo:

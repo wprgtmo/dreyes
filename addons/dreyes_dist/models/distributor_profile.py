@@ -5,6 +5,7 @@ from markupsafe import Markup, escape
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
+from odoo.fields import Command
 
 
 PROFILE_STATES = [
@@ -91,6 +92,10 @@ class DreyesDistributorProfile(models.Model):
     reviewed_by_id = fields.Many2one("res.users", copy=False)
     approved_at = fields.Datetime(copy=False, tracking=True)
     approved_by_id = fields.Many2one("res.users", copy=False)
+    contact_first_name = fields.Char(
+        string="Nombre", compute="_compute_contact_names", inverse="_inverse_contact_names")
+    contact_last_name = fields.Char(
+        string="Apellido", compute="_compute_contact_names", inverse="_inverse_contact_names")
     is_complete = fields.Boolean(compute="_compute_is_complete")
     can_purchase = fields.Boolean(compute="_compute_can_purchase")
 
@@ -100,7 +105,7 @@ class DreyesDistributorProfile(models.Model):
 
     @api.depends(
         "legal_business_name", "ein", "tax_permit_number", "current_permit_id",
-        "partner_id.first_name", "partner_id.last_name", "partner_id.street", "partner_id.city",
+        "contact_first_name", "contact_last_name", "partner_id.street", "partner_id.city",
         "partner_id.state_id", "partner_id.zip", "partner_id.country_id", "partner_id.phone", "partner_id.email",
     )
     def _compute_is_complete(self):
@@ -108,8 +113,8 @@ class DreyesDistributorProfile(models.Model):
             partner = profile.partner_id
             profile.is_complete = all([
                 profile.legal_business_name, profile.ein, profile.tax_permit_number, profile.current_permit_id,
-                partner.first_name, partner.last_name, partner.street, partner.city, partner.state_id,
-                partner.zip, partner.country_id, partner.phone, partner.email,
+                profile.contact_first_name, profile.contact_last_name, partner.street, partner.city, partner.state_id,
+                partner.zip, partner.country_id, partner.phone, profile._dreyes_contact_email(),
             ])
 
     @api.depends("state", "segment_id", "segment_id.active", "segment_id.pricelist_id", "segment_id.pricelist_id.active")
@@ -145,8 +150,8 @@ class DreyesDistributorProfile(models.Model):
         partner = self.partner_id
         values = [
             (self.legal_business_name, _("Nombre legal de la empresa")),
-            (partner.first_name, _("Nombre")), (partner.last_name, _("Apellido")),
-            (partner.email, _("Correo electrónico")), (partner.street, _("Dirección")),
+            (self.contact_first_name, _("Nombre")), (self.contact_last_name, _("Apellido")),
+            (self._dreyes_contact_email(), _("Correo electrónico")), (partner.street, _("Dirección")),
             (partner.city, _("Ciudad")), (partner.state_id, _("Estado")),
             (partner.zip, _("Código postal")), (partner.country_id, _("País")),
             (partner.phone, _("Teléfono")), (self.ein, _("EIN")),
@@ -175,7 +180,9 @@ class DreyesDistributorProfile(models.Model):
 
     def notify_customer(self, subject, message):
         for profile in self:
-            profile._notify([profile.partner_id.email], subject, message)
+            # The person and the company (the "Correo" edited on the client form).
+            emails = {profile._dreyes_primary_contact().email, profile.partner_id.email} - {False, ""}
+            profile._notify(sorted(emails), subject, message)
 
     def action_mark_reviewed(self):
         self._check_reviewer()
@@ -273,6 +280,161 @@ class DreyesDistributorProfile(models.Model):
                 continue
             for order in profile._dreyes_draft_orders(partner).filtered(lambda o: o.pricelist_id == pricelist):
                 self._dreyes_switch_order_pricelist(order, fallback)
+
+    # -- Contacts: the customer is a company, its people are child contacts ----------
+
+    def _dreyes_primary_contact(self):
+        """The person to talk to: a contact with a portal user, else the one sharing the
+        company email, else the first contact. A customer that is still a standalone
+        person (portal sign-up before the legal name is known) is its own contact."""
+        self.ensure_one()
+        customer = self.partner_id.sudo()
+        if not customer.is_company:
+            return customer
+        contacts = customer.child_ids.filtered(lambda contact: contact.type == "contact")
+        with_user = contacts.filtered("user_ids")
+        same_email = contacts.filtered(
+            lambda contact: contact.email_normalized and contact.email_normalized == customer.email_normalized)
+        return (with_user or same_email or contacts)[:1]
+
+    def _dreyes_contact_email(self):
+        self.ensure_one()
+        return self._dreyes_primary_contact().email or self.partner_id.email
+
+    @api.depends("partner_id", "partner_id.is_company", "partner_id.first_name", "partner_id.last_name",
+                 "partner_id.child_ids", "partner_id.child_ids.first_name", "partner_id.child_ids.last_name",
+                 "partner_id.child_ids.user_ids", "partner_id.child_ids.email", "partner_id.child_ids.type")
+    def _compute_contact_names(self):
+        for profile in self:
+            # Until its contact has names, the names stored on the company (older data) apply.
+            contact = profile._dreyes_primary_contact() if profile.partner_id else profile.partner_id
+            if not (contact.first_name or contact.last_name):
+                contact = profile.partner_id
+            profile.contact_first_name = contact.first_name
+            profile.contact_last_name = contact.last_name
+
+    def _inverse_contact_names(self):
+        for profile in self:
+            values = {"first_name": profile.contact_first_name, "last_name": profile.contact_last_name}
+            name = " ".join(filter(None, [profile.contact_first_name, profile.contact_last_name]))
+            if name:
+                values["name"] = name
+            contact = profile._dreyes_primary_contact()
+            if contact:
+                contact.write(values)
+            elif name:
+                profile._dreyes_new_contact(values)
+
+    def _dreyes_new_contact(self, values):
+        self.ensure_one()
+        customer = self.partner_id.sudo()
+        return self.env["res.partner"].sudo().create(dict({
+            "parent_id": customer.id, "type": "contact", "email": customer.email,
+            "name": customer.name, "company_id": customer.company_id.id,
+        }, **values))
+
+    def _dreyes_portal_contact(self, email=None):
+        """The contact that gets portal access for ``email`` (default: the primary one).
+
+        Reuses the contact with that email, or a primary contact that has no email yet;
+        otherwise a new contact of the customer is created.
+        """
+        self.ensure_one()
+        customer = self.partner_id.sudo()
+        if not customer.is_company:
+            return customer
+        contacts = customer.child_ids.filtered(lambda contact: contact.type == "contact")
+        primary = self._dreyes_primary_contact()
+        if not email:
+            if primary:
+                if not primary.email_normalized and customer.email_normalized:
+                    primary.email = customer.email
+                return primary
+            return self._dreyes_new_contact({
+                "first_name": customer.first_name, "last_name": customer.last_name,
+                "name": " ".join(filter(None, [customer.first_name, customer.last_name])) or customer.name,
+            })
+        match = contacts.filtered(lambda contact: contact.email_normalized == email)[:1]
+        if match:
+            return match
+        if primary and not primary.email_normalized:
+            primary.email = email
+            return primary
+        # Never a name typed by the visitor: the recorded names, else the email.
+        values = {"email": email, "name": email}
+        if not contacts and (customer.first_name or customer.last_name):
+            values.update(first_name=customer.first_name, last_name=customer.last_name,
+                          name=" ".join(filter(None, [customer.first_name, customer.last_name])))
+        return self._dreyes_new_contact(values)
+
+    def _dreyes_invite_contact(self, contact):
+        """Give ``contact`` portal access, or send its pending invitation again.
+
+        Trusted server-side helper (runs the native portal wizard as superuser): the
+        callers decide who may invite whom. Returns the invited email.
+        """
+        self.ensure_one()
+        contact = contact.sudo()
+        email = contact.email_normalized
+        if not email:
+            raise UserError(_("Indique un email válido para %s antes de invitarlo al portal.", contact.display_name))
+        users = contact.with_context(active_test=False).user_ids
+        if users.filtered(lambda user: not user.share):
+            raise UserError(_("%s es un usuario interno.", contact.display_name))
+        taken = self.env["res.users"].sudo().with_context(active_test=False).search_count([
+            ("login", "=", email), ("partner_id", "!=", contact.id)])
+        if taken:
+            raise UserError(_("Ya existe un usuario con el email %s. Revise el contacto antes de invitarlo.", email))
+        wizard = self.env["portal.wizard"].sudo().create({"partner_ids": [Command.set(contact.ids)]})
+        line = wizard.user_ids.filtered(lambda wizard_user: wizard_user.partner_id == contact)
+        if line.is_portal:
+            line.action_invite_again()
+            body = _("Invitación al portal reenviada a %s.", email)
+        else:
+            line.action_grant_access()
+            body = _("Acceso al portal concedido e invitación enviada a %s.", email)
+        author = contact if self.env.user._is_public() else self.env.user.partner_id
+        self.sudo().message_post(body=body, author_id=author.id)
+        return email
+
+    @api.model
+    def _dreyes_migrate_contact_model(self):
+        """Bring existing profiles to the "company + person" model (#6).
+
+        - A customer that is still a person with a known legal name becomes the contact
+          of a new company holding the profile.
+        - A company without contacts gets one from the first/last name stored on it; a
+          contact without names receives them. Nothing is deleted.
+        """
+        for profile in self.sudo().with_context(active_test=False).search([]):
+            customer = profile.partner_id
+            if not customer.is_company:
+                legal_name = (profile.legal_business_name or "").strip()
+                # The install hook copied the person's own name as legal name: that is
+                # not a business name given by the customer.
+                if legal_name and legal_name.casefold() != (customer.name or "").strip().casefold() \
+                        and not customer.parent_id:
+                    customer._dreyes_promote_to_company(legal_name)
+                continue
+            names = {"first_name": customer.first_name, "last_name": customer.last_name}
+            if not (customer.first_name or customer.last_name):
+                continue
+            contact = profile._dreyes_primary_contact()
+            if not contact:
+                profile._dreyes_new_contact(dict(names, name=" ".join(filter(None, names.values()))))
+            elif not (contact.first_name or contact.last_name):
+                contact.write(names)
+
+    def _dreyes_move_to_partner(self, partner):
+        """Trusted identity change: the customer person became a contact of ``partner``.
+
+        Bypasses the guards on ``partner_id`` (the CRM card follows in
+        dreyes_dist_clients) and moves the granted pricelist with the profile.
+        """
+        self._dreyes_check_not_internal(partner.ids)
+        approved = self.filtered(lambda profile: profile.state == "approved")
+        models.BaseModel.write(self.sudo(), {"partner_id": partner.id})
+        approved._activate_pricelist()
 
     @api.model
     def _dreyes_is_internal_partner(self, partner):
