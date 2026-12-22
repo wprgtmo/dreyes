@@ -10,6 +10,9 @@
                     <setting string="Formulario de registro" help="Basico conserva login y registro simples. Extendido solicita direccion, telefono y permiso fiscal en el primer acceso.">
                         <field name="signup_form_type" widget="radio"/>
                     </setting>
+                    <setting string="Revisor por defecto" help="Recibe la actividad 'Revisar expediente' cuando el expediente no tiene comercial en el CRM ni un revisor que ya haya escrito al cliente.">
+                        <field name="dreyes_default_reviewer_id"/>
+                    </setting>
                 </block>
             </xpath>
         </field>

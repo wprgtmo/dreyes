@@ -2,7 +2,7 @@
 {
     "name": "Dreyes Dist",
     "summary": "Formulario extendido posterior al registro y login de distribuidores.",
-    "version": "19.0.2.1.0",
+    "version": "19.0.2.2.0",
     "author": "Wilfredo",
     "website": "https://dreyeslatinmarket,com",
     "category": "DReyes/Portal",
@@ -15,6 +15,7 @@
     "data": [
         "security/dreyes_dist_security.xml",
         "security/ir.model.access.csv",
+        "data/dreyes_dist_mail_data.xml",
         "views/res_config_settings_views.xml",
         "views/distributor_profile_views.xml",
         "templates/dreyes_profile_complete.xml",

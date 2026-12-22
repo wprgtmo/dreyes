@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="mail_activity_type_profile_review" model="mail.activity.type">
+        <field name="name">Revisar expediente</field>
+        <field name="summary">Revisar expediente de distribución</field>
+        <field name="category">default</field>
+        <field name="icon">fa-id-card-o</field>
+        <field name="delay_count">1</field>
+    </record>
+    <record id="mt_profile_customer_notice" model="mail.message.subtype">
+        <field name="name">Aviso al cliente</field>
+        <field name="res_model">dreyes.distributor.profile</field>
+        <field name="description">Aviso enviado al cliente</field>
+        <field name="default" eval="False"/>
+        <field name="internal" eval="False"/>
+    </record>
+    <data noupdate="1">
+        <record id="mail_template_profile_pending_approval" model="mail.template">
+            <field name="name">Distribución: perfil pendiente de aprobación</field>
+            <field name="model_id" ref="model_dreyes_distributor_profile"/>
+            <field name="subject">Perfil pendiente de aprobación</field>
+            <field name="email_from">{{ object.company_id.email_formatted or user.email_formatted }}</field>
+        <field name="lang">{{ object._dreyes_primary_contact().lang or object.partner_id.lang }}</field>
+            <field name="auto_delete" eval="True"/>
+            <field name="body_html" type="html">
+<div><p>Su perfil fue revisado y está pendiente de aprobación final.</p></div>
+            </field>
+        </record>
+        <record id="mail_template_profile_approved" model="mail.template">
+            <field name="name">Distribución: cuenta aprobada</field>
+            <field name="model_id" ref="model_dreyes_distributor_profile"/>
+            <field name="subject">Cuenta de distribución aprobada</field>
+            <field name="email_from">{{ object.company_id.email_formatted or user.email_formatted }}</field>
+        <field name="lang">{{ object._dreyes_primary_contact().lang or object.partner_id.lang }}</field>
+            <field name="auto_delete" eval="True"/>
+            <field name="body_html" type="html">
+<div><p>Su cuenta fue aprobada. Ya puede consultar precios y comprar.</p></div>
+            </field>
+        </record>
+        <record id="mail_template_profile_corrections" model="mail.template">
+            <field name="name">Distribución: correcciones requeridas</field>
+            <field name="model_id" ref="model_dreyes_distributor_profile"/>
+            <field name="subject">Correcciones requeridas en su perfil</field>
+            <field name="email_from">{{ object.company_id.email_formatted or user.email_formatted }}</field>
+        <field name="lang">{{ object._dreyes_primary_contact().lang or object.partner_id.lang }}</field>
+            <field name="auto_delete" eval="True"/>
+            <field name="body_html" type="html">
+<div><p>Revise su perfil. Correcciones solicitadas:</p>
+<p t-out="object.correction_reason"/></div>
+            </field>
+        </record>
+        <record id="mail_template_review_submitted" model="mail.template">
+            <field name="name">Distribución (revisores): enviado a revisión</field>
+            <field name="model_id" ref="model_dreyes_distributor_profile"/>
+            <field name="subject">Perfil de distribuidor enviado a revisión</field>
+            <field name="auto_delete" eval="True"/>
+            <field name="body_html" type="html">
+<div><p>El cliente <t t-out="object.legal_business_name or object.partner_id.name"/> envió su perfil de distribuidor a revisión.</p></div>
+            </field>
+        </record>
+        <record id="mail_template_review_modified" model="mail.template">
+            <field name="name">Distribución (revisores): perfil modificado</field>
+            <field name="model_id" ref="model_dreyes_distributor_profile"/>
+            <field name="subject">Perfil modificado</field>
+            <field name="auto_delete" eval="True"/>
+            <field name="body_html" type="html">
+<div><p>Un perfil pendiente de aprobación fue modificado y debe revisarse nuevamente.</p></div>
+            </field>
+        </record>
+        <record id="mail_template_review_updated" model="mail.template">
+            <field name="name">Distribución (revisores): modificado durante la revisión</field>
+            <field name="model_id" ref="model_dreyes_distributor_profile"/>
+            <field name="subject">Perfil modificado durante la revisión</field>
+            <field name="auto_delete" eval="True"/>
+            <field name="body_html" type="html">
+<div><p>El cliente actualizó su expediente en revisión.</p></div>
+            </field>
+        </record>
+        <record id="mail_template_review_new_permit" model="mail.template">
+            <field name="name">Distribución (revisores): nuevo tax permit</field>
+            <field name="model_id" ref="model_dreyes_distributor_profile"/>
+            <field name="subject">Nuevo tax permit</field>
+            <field name="auto_delete" eval="True"/>
+            <field name="body_html" type="html">
+<div><p>Un cliente aprobado reemplazó su tax permit y requiere nueva revisión.</p></div>
+            </field>
+        </record>
+    </data>
+</odoo>

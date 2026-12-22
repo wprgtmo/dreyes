@@ -257,18 +257,15 @@ class DreyesDistProfile(http.Controller):
                 "submitted_by_id": request.env.user.id, "correction_reason": False,
                 "reviewed_at": False, "reviewed_by_id": False, "approved_at": False, "approved_by_id": False,
             })
-            profile.notify_reviewers(
-                _("Perfil de distribuidor enviado a revisión"),
-                _("El cliente %s envió su perfil de distribuidor a revisión.") % (profile.legal_business_name or profile.partner_id.name),
-            )
+            profile.notify_reviewers("dreyes_dist.mail_template_review_submitted")
         elif old_state == "pending_approval":
             profile.sudo().write({"state": "under_review", "reviewed_at": False, "reviewed_by_id": False})
-            profile.notify_reviewers(_("Perfil modificado"), _("Un perfil pendiente de aprobación fue modificado y debe revisarse nuevamente."))
+            profile.notify_reviewers("dreyes_dist.mail_template_review_modified")
         elif old_state == "under_review":
-            profile.notify_reviewers(_("Perfil modificado durante la revisión"), _("El cliente actualizó su expediente en revisión."))
+            profile.notify_reviewers("dreyes_dist.mail_template_review_updated")
         elif old_state == "approved" and upload:
             profile.sudo().write({"state": "under_review", "approved_at": False, "approved_by_id": False})
-            profile.notify_reviewers(_("Nuevo tax permit"), _("Un cliente aprobado reemplazó su tax permit y requiere nueva revisión."))
+            profile.notify_reviewers("dreyes_dist.mail_template_review_new_permit")
 
     @http.route([PROFILE_URL, "/profile/complete"], type="http", auth="user", website=True, methods=["GET", "POST"])
     def distributor_profile(self, **post):

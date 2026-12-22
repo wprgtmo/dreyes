@@ -1,6 +1,8 @@
 """The native CRM pipeline is the distribution onboarding workflow."""
 import logging
 
+from markupsafe import Markup
+
 from odoo import _, api, fields, models, SUPERUSER_ID
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tools import email_normalize
@@ -383,6 +385,27 @@ class DistributionPipelineProfile(models.Model):
         for profile in self:
             if self.env['crm.team']._dreyes_sites(profile.company_id):
                 self.env['crm.lead']._dreyes_sync_profile(profile)
+
+    def _dreyes_review_holders(self):
+        cards = self.sudo().crm_card_ids
+        return super()._dreyes_review_holders() + ([cards] if cards else [])
+
+    def _dreyes_review_target(self):
+        return self.sudo().crm_card_ids[:1] or super()._dreyes_review_target()
+
+    def _dreyes_review_user(self):
+        """The salesperson of the CRM card when they are a reviewer; otherwise the default."""
+        return (self._dreyes_reviewer_user(self.sudo().crm_card_ids[:1].user_id)
+                or super()._dreyes_review_user())
+
+    def _dreyes_after_notice(self, message):
+        """Log the notice on the CRM cards too, without notifying anyone."""
+        super()._dreyes_after_notice(message)
+        for card in self.sudo().crm_card_ids:
+            card._message_log(
+                body=Markup("<p><b>%s</b></p>%s") % (message.subject or "", message.body),
+                author_id=message.author_id.id,
+            )
 
     @api.model
     def _backfill_crm_pipeline(self):

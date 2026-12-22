@@ -499,6 +499,47 @@ class TestDistributionPipeline(TransactionCase):
                 self.assertNotEqual(self.profile.state, 'approved')
                 self.assertFalse(partner.specific_property_product_pricelist)
 
+    def test_notices_are_logged_on_the_card_and_the_review_goes_to_the_salesperson(self):
+        owner = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Pipeline owner', 'login': 'pipeline-owner-test', 'company_id': self.company.id,
+            'company_ids': [(6, 0, [self.company.id])],
+            'group_ids': [(6, 0, self.env.ref('dreyes_dist.group_distribution_reviewer').ids)]})
+        card = self._card()
+        self.assertEqual(len(card), 1)
+        card.team_id.sudo().member_ids = [(4, owner.id)]
+        card.user_id = owner
+        card = card.sudo()
+        activity_type = self.env.ref('dreyes_dist.mail_activity_type_profile_review')
+        reviews = lambda record: self.env['mail.activity'].search([
+            ('res_model', '=', record._name), ('res_id', '=', record.id), ('activity_type_id', '=', activity_type.id)])
+        mails = self.env['mail.mail'].search([])
+        self.profile.notify_reviewers('dreyes_dist.mail_template_review_submitted')
+        log = card.message_ids[:1]
+        self.assertIn('Perfil de distribuidor enviado a revisión', log.body)
+        self.assertIn('Pipeline buyer LLC', log.body)
+        self.assertFalse(log.notified_partner_ids)
+        self.assertEqual(reviews(card).user_id, owner)
+        self.assertFalse(reviews(self.profile))
+        self.profile.notify_reviewers('dreyes_dist.mail_template_review_updated')
+        self.assertEqual(len(reviews(card)), 1)
+        self.profile.state = 'no_profile'
+        self.assertFalse(reviews(card))
+        # Only the reviewers who chose email notifications get one; the card log sends nothing.
+        sent = (self.env['mail.mail'].search([]) - mails).recipient_ids
+        self.assertTrue(sent)
+        self.assertLessEqual(sent, self.profile._reviewer_partners())
+
+    def test_review_skips_a_salesperson_who_is_not_a_reviewer(self):
+        card = self._card()
+        card.team_id.sudo().member_ids = [(4, self.sales.id)]
+        card.user_id = self.sales
+        self.company.dreyes_default_reviewer_id = self.reviewer
+        activity_type = self.env.ref('dreyes_dist.mail_activity_type_profile_review')
+        self.profile.notify_reviewers('dreyes_dist.mail_template_review_submitted')
+        review = self.env['mail.activity'].search([
+            ('res_model', '=', 'crm.lead'), ('res_id', '=', card.id), ('activity_type_id', '=', activity_type.id)])
+        self.assertEqual(review.user_id, self.reviewer)
+
     def test_card_contact_names_live_on_a_person_of_the_company(self):
         card = self._new_model().create({'name': 'Names LLC', 'email_from': 'names-llc@example.com'})
         company = card.partner_id
