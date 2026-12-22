@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from odoo import fields, models
 from odoo.http import request
+from odoo.tools import email_normalize
 
 PREVIEW_PRICELIST_SESSION_KEY = "dreyes_preview_pricelist"
 
@@ -38,6 +39,28 @@ class Website(models.Model):
                 "website_id": self.id,
             })
         return profile
+
+    def _dreyes_signup_customer_profiles(self, email):
+        """Profiles of this website's company whose customer was registered from the
+        backend with ``email`` and never had portal access.
+
+        Only those customers are trusted: their emails were set by the staff. Once a
+        customer has (or had) portal users, its emails are user-controlled, so a sign-up
+        must never be attached to it. Only the company itself and its person contacts
+        count (not delivery or invoice addresses); contacts of internal users are ignored.
+        """
+        self.ensure_one()
+        Profile = self.env["dreyes.distributor.profile"].sudo()
+        normalized = email_normalize(email or "")
+        if not normalized:
+            return Profile
+        partners = self.env["res.partner"].sudo().search([
+            ("email_normalized", "=", normalized), ("company_id", "in", [False, self.company_id.id]),
+            ("type", "=", "contact"),
+        ]).filtered(lambda partner: not Profile._dreyes_is_internal_partner(partner))
+        customers = partners.commercial_partner_id.filtered(
+            lambda customer: not customer._dreyes_portal_users() and not customer._dreyes_portal_users(archived=True))
+        return Profile.search([("partner_id", "in", customers.ids), ("company_id", "=", self.company_id.id)])
 
     def _dreyes_current_profile(self, create=False):
         self.ensure_one()

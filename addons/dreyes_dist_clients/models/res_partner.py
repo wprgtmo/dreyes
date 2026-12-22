@@ -10,7 +10,7 @@ LOCK_NAMESPACE = 48170
 EDITABLE = {
     'distribution_legal_business_name', 'distribution_segment_id', 'distribution_ein',
     'distribution_tax_permit_number', 'distribution_correction_reason',
-    'distribution_historical_approval_reason',
+    'distribution_historical_approval_reason', 'distribution_contact_first_name', 'distribution_contact_last_name',
 }
 
 
@@ -56,6 +56,8 @@ class ResPartner(models.Model):
     distribution_reviewed_by_id = _profile_field(fields.Many2one, 'reviewed_by_id')
     distribution_approved_at = _profile_field(fields.Datetime, 'approved_at')
     distribution_approved_by_id = _profile_field(fields.Many2one, 'approved_by_id')
+    distribution_contact_first_name = _profile_field(fields.Char, 'contact_first_name', readonly=False)
+    distribution_contact_last_name = _profile_field(fields.Char, 'contact_last_name', readonly=False)
     distribution_portal_state = fields.Selection(
         [('none', 'Sin acceso'), ('invited', 'Invitado'), ('active', 'Activo'), ('revoked', 'Revocado')],
         string='Acceso al portal',
@@ -66,14 +68,7 @@ class ResPartner(models.Model):
             raise AccessError(_('Sólo los revisores pueden gestionar la distribución.'))
 
     def _distribution_portal_users(self, archived=False):
-        """Portal users of the customer (the commercial partner or its contacts).
-
-        Active users by default; with ``archived``, those whose access was revoked.
-        """
-        self.ensure_one()
-        customer = self.commercial_partner_id.sudo().with_context(active_test=False)
-        partners = customer | customer.child_ids.filtered(lambda p: p.type in ('contact', 'other'))
-        return partners.user_ids.filtered(lambda user: user.active != archived and user._is_portal())
+        return self._dreyes_portal_users(archived=archived)
 
     @api.depends('commercial_partner_id', 'commercial_partner_id.child_ids', 'commercial_partner_id.user_ids',
                  'commercial_partner_id.user_ids.active')
@@ -147,6 +142,10 @@ class ResPartner(models.Model):
     @api.model
     def _distribution_websites(self):
         self._check_distribution_reviewer()
+        return self._distribution_company_websites()
+
+    @api.model
+    def _distribution_company_websites(self):
         return self.env['website'].search([('company_id', '=', self.env.company.id)]).filtered(
             lambda site: site._dreyes_is_distribution_site())
 
@@ -155,13 +154,17 @@ class ResPartner(models.Model):
                  'commercial_partner_id.distribution_profile_ids.company_id')
     @api.depends_context('company', 'uid')
     def _compute_distribution_profile(self):
-        self._check_distribution_reviewer()
+        # Server code reading these fields in superuser mode (e.g. Odoo copying the portal
+        # template user during a sign-up invitation) is trusted; any other reader must
+        # be a reviewer. Actions and writes keep the strict check.
+        if not self.env.su:
+            self._check_distribution_reviewer()
         profiles = self.env['dreyes.distributor.profile'].search([
             ('company_id', '=', self.env.company.id),
             ('partner_id', 'in', self.commercial_partner_id.ids),
         ])
         by_partner = {p.partner_id.id: p for p in profiles}
-        available = bool(self._distribution_websites())
+        available = bool(self._distribution_company_websites())
         for partner in self:
             profile = by_partner.get(partner.commercial_partner_id.id)
             partner.distribution_profile_id = profile
@@ -286,10 +289,11 @@ class ResPartner(models.Model):
         }
 
     def action_distribution_portal_invite(self):
-        """Give the customer portal access, or send the pending invitation again.
+        """Give the customer's contact portal access, or send the pending invitation again.
 
-        Reviewers need not manage contacts or users: the native portal wizard runs as
-        superuser, limited to customers with a profile in the active company.
+        Reviewers need not manage contacts or users: the invitation runs the native
+        portal wizard as superuser, limited to customers with a profile in the active
+        company. The access goes to a person (child contact) of the customer company.
         """
         self.ensure_one()
         profile = self._distribution_current_profile()
@@ -300,21 +304,8 @@ class ResPartner(models.Model):
                 'El acceso al portal de %s fue revocado. Sólo un administrador puede restablecerlo.', customer.display_name))
         if users.filtered('login_date'):
             raise UserError(_('%s ya accede al portal.', customer.display_name))
-        target = users[:1].partner_id or customer
-        email = target.email_normalized
-        if not email:
-            raise UserError(_('Indique un email válido para %s antes de invitarlo al portal.', target.display_name))
-        if not users and self.env['res.users'].sudo().with_context(active_test=False).search_count([('login', '=', email), ('partner_id', '!=', target.id)]):
-            raise UserError(_('Ya existe un usuario con el email %s. Revise el contacto antes de invitarlo.', email))
-        wizard = self.env['portal.wizard'].sudo().create({'partner_ids': [Command.set(target.ids)]})
-        wizard_user = wizard.user_ids.filtered(lambda line: line.partner_id == target)
-        if users:
-            wizard_user.action_invite_again()
-            body = _('Invitación al portal reenviada a %s.', email)
-        else:
-            wizard_user.action_grant_access()
-            body = _('Acceso al portal concedido e invitación enviada a %s.', email)
-        profile.sudo().message_post(body=body, author_id=self.env.user.partner_id.id)
+        contact = users[:1].partner_id or profile._dreyes_portal_contact()
+        email = profile._dreyes_invite_contact(contact)
         self.invalidate_recordset(['distribution_portal_state'])
         return {
             'type': 'ir.actions.client', 'tag': 'display_notification',

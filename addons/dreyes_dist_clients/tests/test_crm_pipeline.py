@@ -366,9 +366,12 @@ class TestDistributionPipeline(TransactionCase):
         Partner = self.env['res.partner']
         self.assertEqual(Partner.search_count([('email_normalized', '=', 'signup.dup@example.com')]), 1)
         card = self._new_model().create({'name': 'Signup Dup LLC', 'email_from': ' SIGNUP.dup@example.com '})
-        self.assertEqual(card.partner_id, portal.partner_id)
-        self.assertEqual(card.dreyes_profile_id.partner_id, portal.partner_id)
-        self.assertEqual(Partner.search_count([('email_normalized', '=', 'signup.dup@example.com')]), 1)
+        # The registered person becomes the contact of the new customer company.
+        self.assertTrue(card.partner_id.is_company)
+        self.assertEqual(card.partner_id.name, 'Signup Dup LLC')
+        self.assertEqual(portal.partner_id.parent_id, card.partner_id)
+        self.assertEqual(card.dreyes_profile_id.partner_id, card.partner_id)
+        self.assertEqual(len(Partner.search([('email_normalized', '=', 'signup.dup@example.com')]).commercial_partner_id), 1)
         self.assertEqual(card.dist_portal_state, 'invited')
         self.assertIn('Se usó el contacto existente', card.message_ids[0].body)
         # The portal user now finds the profile created from the CRM instead of a second one.
@@ -411,10 +414,14 @@ class TestDistributionPipeline(TransactionCase):
             self.partner.with_user(self.sales).with_company(self.company).action_distribution_portal_invite()
 
         card.action_dist_portal_invite()
-        user = self.partner.with_context(active_test=False).user_ids
+        user = self.partner._dreyes_portal_users()
         self.assertEqual(len(user), 1)
         self.assertTrue(user._is_portal())
         self.assertEqual(user.login, 'pipeline@example.com')
+        # The access belongs to a person of the company, named after its contact.
+        self.assertEqual(user.partner_id.parent_id, self.partner)
+        self.assertEqual(user.partner_id.name, 'Ana Buyer')
+        self.assertFalse(self.partner.with_context(active_test=False).user_ids)
         customer.invalidate_recordset()
         self.assertEqual(customer.distribution_portal_state, 'invited')
         self.assertIn('Acceso al portal concedido', self.profile.message_ids[0].body)
@@ -423,7 +430,7 @@ class TestDistributionPipeline(TransactionCase):
         self.assertEqual(self.site.with_user(user)._dreyes_current_profile(create=True), self.profile)
 
         customer.action_distribution_portal_invite()
-        self.assertEqual(self.partner.with_context(active_test=False).user_ids, user)
+        self.assertEqual(self.partner._dreyes_portal_users(), user)
         self.assertIn('reenviada', self.profile.message_ids[0].body)
 
         self.env['res.users.log'].with_user(user).sudo().create({})
@@ -462,7 +469,7 @@ class TestDistributionPipeline(TransactionCase):
     def test_revoked_portal_access_is_not_restored_by_reviewers(self):
         customer = self.partner.with_user(self.reviewer).with_company(self.company)
         customer.action_distribution_portal_invite()
-        user = self.partner.user_ids
+        user = self.partner._dreyes_portal_users()
         user.active = False
         customer.invalidate_recordset()
         self.assertEqual(customer.distribution_portal_state, 'revoked')
@@ -491,3 +498,21 @@ class TestDistributionPipeline(TransactionCase):
                 lose_approval()
                 self.assertNotEqual(self.profile.state, 'approved')
                 self.assertFalse(partner.specific_property_product_pricelist)
+
+    def test_card_contact_names_live_on_a_person_of_the_company(self):
+        card = self._new_model().create({'name': 'Names LLC', 'email_from': 'names-llc@example.com'})
+        company = card.partner_id
+        self.assertFalse(company.child_ids)
+        card.write({'dist_first_name': 'Nora', 'dist_last_name': 'Names'})
+        contact = company.child_ids
+        self.assertEqual(len(contact), 1)
+        self.assertEqual((contact.name, contact.first_name, contact.last_name, contact.email),
+                         ('Nora Names', 'Nora', 'Names', 'names-llc@example.com'))
+        self.assertFalse(company.first_name)
+        card.write({'dist_first_name': 'Norma'})
+        self.assertEqual(company.child_ids, contact)
+        self.assertEqual(contact.name, 'Norma Names')
+        partner = company.with_user(self.reviewer).with_company(self.company)
+        self.assertEqual(partner.distribution_contact_first_name, 'Norma')
+        card.action_dist_portal_invite()
+        self.assertEqual(company._dreyes_portal_users().partner_id, contact)

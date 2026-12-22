@@ -18,8 +18,6 @@ class DreyesDistributorProfile(models.Model):
     city = fields.Char(string="Ciudad", related="partner_id.city", store=True, readonly=False)
     state_id = fields.Many2one("res.country.state", string="Estado/Provincia", related="partner_id.state_id", store=True, readonly=False)
     country_id = fields.Many2one("res.country", string="País", related="partner_id.country_id", store=True, readonly=False)
-    contact_first_name = fields.Char(string="Nombre", related="partner_id.first_name", readonly=False)
-    contact_last_name = fields.Char(string="Apellido", related="partner_id.last_name", readonly=False)
     street = fields.Char(string="Dirección", related="partner_id.street", readonly=False)
     street2 = fields.Char(string="Dirección adicional", related="partner_id.street2", readonly=False)
     zip = fields.Char(string="Código postal", related="partner_id.zip", readonly=False)

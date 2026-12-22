@@ -22,8 +22,8 @@
                                 <field name="distribution_company_id" string="Compañía" readonly="1"/>
                                 <field name="distribution_website_id" string="Sitio web" readonly="1"/>
                                 <field name="distribution_legal_business_name" string="Nombre legal"/>
-                                <field name="first_name" string="Nombre del contacto"/>
-                                <field name="last_name" string="Apellido del contacto"/>
+                                <field name="distribution_contact_first_name" string="Nombre del contacto"/>
+                                <field name="distribution_contact_last_name" string="Apellido del contacto"/>
                             </group>
                             <group string="Estado y precios">
                                 <field name="distribution_state" string="Estado" widget="badge" readonly="1"/>

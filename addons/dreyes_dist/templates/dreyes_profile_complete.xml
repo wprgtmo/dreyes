@@ -170,4 +170,12 @@
             </t>
         </xpath>
     </template>
+    <template id="signup_existing_customer" name="Registro de cliente existente">
+        <t t-call="web.login_layout">
+            <div class="oe_login_form clearfix">
+                <p class="alert alert-success" role="status"><t t-esc="message"/></p>
+                <a href="/web/login" class="btn btn-link px-0">Volver a iniciar sesión</a>
+            </div>
+        </t>
+    </template>
 </odoo>

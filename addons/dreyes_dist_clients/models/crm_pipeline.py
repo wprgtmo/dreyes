@@ -138,8 +138,8 @@ class CrmLead(models.Model):
     dist_reviewed_by_id = _dist_field(fields.Many2one, 'reviewed_by_id')
     dist_approved_at = _dist_field(fields.Datetime, 'approved_at')
     dist_approved_by_id = _dist_field(fields.Many2one, 'approved_by_id')
-    dist_first_name = _dist_field(fields.Char, 'partner_id.first_name', readonly=False)
-    dist_last_name = _dist_field(fields.Char, 'partner_id.last_name', readonly=False)
+    dist_first_name = _dist_field(fields.Char, 'contact_first_name', readonly=False)
+    dist_last_name = _dist_field(fields.Char, 'contact_last_name', readonly=False)
     dist_street = _dist_field(fields.Char, 'partner_id.street', readonly=False)
     dist_street2 = _dist_field(fields.Char, 'partner_id.street2', readonly=False)
     dist_city = _dist_field(fields.Char, 'partner_id.city', readonly=False)
@@ -232,6 +232,11 @@ class CrmLead(models.Model):
             if not partner:
                 partner = self.env['res.partner']._distribution_existing_customer(vals.get('email_from'))
                 reused = bool(partner)
+                if partner and not partner.is_company:
+                    # A person registered on the portal: the card creates its company.
+                    partner.check_access('write')
+                    partner = partner._dreyes_promote_to_company(
+                        vals.get('partner_name') or vals.get('name') or partner.name)
             if not partner:
                 values = {'name': vals.get('partner_name') or vals.get('name') or _('Distribuidor'),
                           'is_company': True, 'company_id': self.env.company.id, 'customer_rank': 1}
@@ -372,6 +377,12 @@ class DistributionPipelineProfile(models.Model):
             if self.env['crm.team']._dreyes_sites(profile.company_id):
                 self.env['crm.lead']._dreyes_sync_profile(profile)
         return result
+
+    def _dreyes_move_to_partner(self, partner):
+        super()._dreyes_move_to_partner(partner)
+        for profile in self:
+            if self.env['crm.team']._dreyes_sites(profile.company_id):
+                self.env['crm.lead']._dreyes_sync_profile(profile)
 
     @api.model
     def _backfill_crm_pipeline(self):
