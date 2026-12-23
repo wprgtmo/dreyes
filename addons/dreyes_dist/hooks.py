@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-from odoo import SUPERUSER_ID, api, fields
+from odoo import SUPERUSER_ID, api
 
 
 def migrate_existing_profiles(env):
@@ -16,24 +16,11 @@ def migrate_existing_profiles(env):
             if Profile._dreyes_is_internal_partner(partner) or Profile.search_count(
                     [("partner_id", "=", partner.id), ("company_id", "=", website.company_id.id)]):
                 continue
-            complete_legacy = all([
-                partner.first_name, partner.last_name, partner.street, partner.city,
-                partner.state_id, partner.zip, partner.country_id, partner.phone,
-                partner.tax_permit_attachment_id,
-            ])
-            profile = Profile.create({
+            # The customer completes the profile, tax permit included, from the portal.
+            Profile.create({
                 "partner_id": partner.id, "company_id": website.company_id.id, "website_id": website.id,
-                "legal_business_name": partner.name, "state": "under_review" if complete_legacy else "no_profile",
-                "submitted_at": fields.Datetime.now() if complete_legacy else False,
+                "legal_business_name": partner.name, "state": "no_profile",
             })
-            if partner.tax_permit_attachment_id:
-                attachment = partner.tax_permit_attachment_id
-                permit = env["dreyes.distributor.permit"].sudo().create({
-                    "profile_id": profile.id, "attachment_id": attachment.id,
-                    "filename": attachment.name, "mimetype": attachment.mimetype,
-                    "uploaded_by_id": SUPERUSER_ID,
-                })
-                profile.current_permit_id = permit
 
 
 def post_init_hook(env):

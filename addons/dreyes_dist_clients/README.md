@@ -15,7 +15,7 @@ Cada expediente tiene exactamente una tarjeta vinculada a su cliente principal y
 
 Desde la tarjeta nativa, la pestaña **Distribución** permite gestionar datos del cliente, dirección, segmento, lista de precios, documentación fiscal, correcciones y auditoría. Las actividades y el seguimiento siguen disponibles en CRM. La pestaña auxiliar en la ficha del contacto se mantiene para consultar el mismo expediente; no duplica información.
 
-Arrastrar una tarjeta o cambiar su etapa ejecuta las acciones existentes de revisión y aprobación. No permite saltarse pasos, datos fiscales ni segmento/lista activos. Devolverla a revisión o Sin perfil suspende la compra. La aprobación histórica autorizada tiene su botón específico y conserva sus controles; no se aplica automáticamente a nuevas altas.
+Arrastrar una tarjeta o cambiar su etapa ejecuta las acciones existentes de revisión y aprobación. No permite saltarse pasos, datos fiscales ni segmento/lista activos. Devolverla a revisión o Sin perfil suspende la compra.
 
 La aprobación es un estado del cliente, no una venta ganada. Las opciones comerciales Ganado/Perdido se ocultan en las tarjetas de distribución. Para suspender un distribuidor se usan las acciones del expediente; no se eliminan, duplican ni archivan estas tarjetas.
 

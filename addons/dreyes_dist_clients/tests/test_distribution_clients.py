@@ -32,9 +32,7 @@ class TestDistributionClientsApplication(TransactionCase):
             {"kanban", "list", "form", "graph", "pivot"},
         )
 
-    def test_analysis_measure_and_admin_access(self):
-        profile = self.env["dreyes.distributor.profile"].new({})
-        self.assertEqual(profile.request_count, 1)
+    def test_admin_is_a_distribution_reviewer(self):
         self.assertTrue(self.env.ref("base.user_admin").has_group("dreyes_dist.group_distribution_reviewer"))
 
 

@@ -93,16 +93,6 @@
                                 <field name="distribution_approved_by_id" string="Aprobado por"/>
                             </group>
                         </group>
-                        <group string="Aprobación histórica" invisible="not distribution_historical_import_source">
-                            <field name="distribution_historical_import_source" string="Origen"/>
-                            <field name="distribution_historical_approval_reason" string="Motivo"/>
-                            <field name="distribution_historical_approved_at" string="Fecha"/>
-                            <field name="distribution_historical_approved_by_id" string="Responsable"/>
-                            <button name="action_distribution_approve_historical" type="object" string="Aprobar cliente histórico"
-                                    invisible="distribution_state == 'approved' or not distribution_segment_id"
-                                    confirm="Se aprobará este cliente histórico sin exigir documentos fiscales, registrando motivo, responsable y fecha."/>
-                            <field name="distribution_historical_import_data" string="Datos originales privados"/>
-                        </group>
                     </div>
                 </page>
             </xpath>

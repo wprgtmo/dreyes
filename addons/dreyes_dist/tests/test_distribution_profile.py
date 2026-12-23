@@ -219,6 +219,40 @@ class TestDistributionProfile(TransactionCase):
         self.assertEqual(len(profiles), 1)
         self.assertEqual(profiles.state, "no_profile")
 
+    def test_legacy_tax_permit_migration_moves_the_file_to_the_history(self):
+        import importlib.util
+        from odoo.tools.misc import file_path
+        spec = importlib.util.spec_from_file_location(
+            "dreyes_dist_permit_migration", file_path("dreyes_dist/migrations/19.0.2.3.0/post-migrate.py"))
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        legacy = self.env["ir.attachment"].create({
+            "name": "legacy-permit.pdf", "datas": base64.b64encode(b"%PDF-1.4 legacy"), "mimetype": "application/pdf",
+            "res_model": "res.partner", "res_id": self.partner.id, "public": True})
+        no_profile = self.env["res.partner"].create({"name": "Legacy customer without profile", "is_company": True})
+        orphan = self.env["ir.attachment"].create({
+            "name": "orphan-permit.pdf", "datas": base64.b64encode(b"%PDF-1.4 orphan"), "mimetype": "application/pdf",
+            "public": True})
+        self.profile.current_permit_id = False
+        self.env.cr.execute("ALTER TABLE res_partner ADD COLUMN IF NOT EXISTS tax_permit_attachment_id integer")
+        self.env.cr.execute("UPDATE res_partner SET tax_permit_attachment_id = %s WHERE id = %s", (legacy.id, self.partner.id))
+        self.env.cr.execute("UPDATE res_partner SET tax_permit_attachment_id = %s WHERE id = %s", (orphan.id, no_profile.id))
+        migration.migrate(self.env.cr, "19.0.2.2.0")
+        migration.migrate(self.env.cr, "19.0.2.2.0")
+        self.env.invalidate_all()
+        permit = self.profile.permit_ids.filtered(lambda p: p.attachment_id == legacy)
+        self.assertEqual(len(permit), 1)
+        self.assertEqual(self.profile.current_permit_id, permit)
+        self.assertEqual(permit.filename, "legacy-permit.pdf")
+        self.assertEqual((legacy.res_model, legacy.res_id, legacy.public),
+                         ("dreyes.distributor.profile", self.profile.id, False))
+        # A customer without a profile keeps the file, private, in its chatter (only once).
+        self.assertEqual((orphan.res_model, orphan.res_id, orphan.public), ("res.partner", no_profile.id, False))
+        notes = self.env["mail.message"].search([
+            ("model", "=", "res.partner"), ("res_id", "=", no_profile.id), ("attachment_ids", "in", orphan.ids)])
+        self.assertEqual(len(notes), 1)
+        self.assertTrue(orphan.exists())
+
     def test_internal_users_never_get_a_distributor_profile(self):
         Profile = self.env["dreyes.distributor.profile"]
         employee = self.env["res.users"].with_context(no_reset_password=True).create({

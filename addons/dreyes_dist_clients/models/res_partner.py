@@ -10,7 +10,7 @@ LOCK_NAMESPACE = 48170
 EDITABLE = {
     'distribution_legal_business_name', 'distribution_segment_id', 'distribution_ein',
     'distribution_tax_permit_number', 'distribution_correction_reason',
-    'distribution_historical_approval_reason', 'distribution_contact_first_name', 'distribution_contact_last_name',
+    'distribution_contact_first_name', 'distribution_contact_last_name',
 }
 
 
@@ -45,11 +45,6 @@ class ResPartner(models.Model):
     distribution_tax_permit_file = _profile_field(fields.Binary, 'tax_permit_file')
     distribution_tax_permit_filename = _profile_field(fields.Char, 'tax_permit_filename')
     distribution_permit_ids = _profile_field(fields.One2many, 'permit_ids')
-    distribution_historical_import_source = _profile_field(fields.Char, 'historical_import_source')
-    distribution_historical_import_data = _profile_field(fields.Text, 'historical_import_data')
-    distribution_historical_approval_reason = _profile_field(fields.Text, 'historical_approval_reason', readonly=False)
-    distribution_historical_approved_at = _profile_field(fields.Datetime, 'historical_approved_at')
-    distribution_historical_approved_by_id = _profile_field(fields.Many2one, 'historical_approved_by_id')
     distribution_submitted_at = _profile_field(fields.Datetime, 'submitted_at')
     distribution_submitted_by_id = _profile_field(fields.Many2one, 'submitted_by_id')
     distribution_reviewed_at = _profile_field(fields.Datetime, 'reviewed_at')
@@ -272,9 +267,6 @@ class ResPartner(models.Model):
 
     def action_distribution_reset(self):
         return self._distribution_run_action('action_reset_profile')
-
-    def action_distribution_approve_historical(self):
-        return self._distribution_run_action('action_approve_historical_import')
 
     def action_distribution_upload_permit(self):
         return self._distribution_current_profile().action_upload_tax_permit()
