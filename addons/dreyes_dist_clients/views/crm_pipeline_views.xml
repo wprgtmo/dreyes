@@ -112,14 +112,6 @@
                                 <field name="dist_approved_by_id" string="Aprobado por" />
                             </group>
                         </group>
-                        <group string="Aprobación histórica" invisible="not dist_historical_import_source">
-                            <field name="dist_historical_import_source" string="Origen" />
-                            <field name="dist_historical_approval_reason" string="Motivo" />
-                            <field name="dist_historical_approved_at" string="Fecha" />
-                            <field name="dist_historical_approved_by_id" string="Responsable" />
-                            <button name="action_dist_historical" type="object" string="Aprobar cliente histórico" invisible="dist_state == 'approved' or not dist_segment_id" confirm="Se aprobará este cliente histórico sin exigir documentos fiscales, registrando motivo, responsable y fecha." />
-                            <field name="dist_historical_import_data" string="Datos originales privados" />
-                        </group>
                     <group string="Dirección del cliente"><field name="dist_street" string="Dirección" /><field name="dist_street2" string="Dirección adicional" /><field name="dist_city" string="Ciudad" /><field name="dist_state_id" string="Estado/Provincia" /><field name="dist_zip" string="Código postal" /><field name="dist_country_id" string="País" /></group></div>
                 </page>
             

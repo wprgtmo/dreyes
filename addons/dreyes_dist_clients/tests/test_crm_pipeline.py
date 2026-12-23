@@ -241,18 +241,6 @@ class TestDistributionPipeline(TransactionCase):
         self.assertFalse(card.dist_can_purchase)
         self.assertIn(before, card.dist_permit_ids)
 
-    def test_historical_approval_requires_explicit_action_and_updates_stage(self):
-        self.profile.sudo().write({'ein':False,'historical_import_source':'pipeline-test',
-                                  'historical_approval_reason':'Authorized historical migration'})
-        for name,record in [('company',self.company),('website',self.site),('profile_pipeline_test',self.profile)]:
-            modeldata=self.env['ir.model.data'].search([('module','=','dreyes_distribution_import'),('name','=',name)])
-            vals={'module':'dreyes_distribution_import','name':name,'model':record._name,'res_id':record.id,'noupdate':True}
-            modeldata.write(vals) if modeldata else self.env['ir.model.data'].create(vals)
-        self._card().action_dist_historical()
-        self.assertEqual(self._card().stage_id.dreyes_state,'approved')
-        self.assertTrue(self._card().dist_can_purchase)
-        self.assertFalse(self.profile.ein)
-
     def test_multiple_sites_require_an_explicit_selection(self):
         second=self.env['website'].create({'name':'Second pipeline site','company_id':self.company.id,'signup_form_type':'extended'})
         with self.assertRaises(UserError):

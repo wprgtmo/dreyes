@@ -129,11 +129,6 @@ class CrmLead(models.Model):
     dist_tax_permit_file = _dist_field(fields.Binary, 'tax_permit_file')
     dist_tax_permit_filename = _dist_field(fields.Char, 'tax_permit_filename')
     dist_permit_ids = _dist_field(fields.One2many, 'permit_ids')
-    dist_historical_import_source = _dist_field(fields.Char, 'historical_import_source')
-    dist_historical_import_data = _dist_field(fields.Text, 'historical_import_data')
-    dist_historical_approval_reason = _dist_field(fields.Text, 'historical_approval_reason', readonly=False)
-    dist_historical_approved_at = _dist_field(fields.Datetime, 'historical_approved_at')
-    dist_historical_approved_by_id = _dist_field(fields.Many2one, 'historical_approved_by_id')
     dist_submitted_at = _dist_field(fields.Datetime, 'submitted_at')
     dist_submitted_by_id = _dist_field(fields.Many2one, 'submitted_by_id')
     dist_reviewed_at = _dist_field(fields.Datetime, 'reviewed_at')
@@ -274,7 +269,7 @@ class CrmLead(models.Model):
         cards = self.filtered('dreyes_is_distribution')
         projected = {key for key in vals if key.startswith('dist_')}
         editable = {'dist_legal_business_name', 'dist_segment_id', 'dist_ein', 'dist_tax_permit_number',
-                    'dist_correction_reason', 'dist_historical_approval_reason', 'dist_first_name', 'dist_last_name',
+                    'dist_correction_reason', 'dist_first_name', 'dist_last_name',
                     'dist_street', 'dist_street2', 'dist_city', 'dist_zip', 'dist_country_id', 'dist_state_id'}
         if projected:
             self.env['res.partner']._check_distribution_reviewer()
@@ -334,7 +329,6 @@ class CrmLead(models.Model):
     def action_dist_approve(self): return self._dist_action('action_approve')
     def action_dist_reset(self): return self._dist_action('action_reset_profile')
     def action_dist_correct(self): return self._dist_action('action_request_corrections')
-    def action_dist_historical(self): return self._dist_action('action_approve_historical_import')
     def action_dist_upload(self): return self._dist_action('action_upload_tax_permit')
     def action_dist_portal_invite(self): return self.partner_id.with_company(self.company_id).action_distribution_portal_invite()
     def action_dist_followup(self): return self.partner_id.with_company(self.company_id).action_distribution_open_profile()

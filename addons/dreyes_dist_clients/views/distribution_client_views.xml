@@ -98,7 +98,6 @@
         <field name="arch" type="xml">
             <graph string="Solicitudes por estado" type="bar">
                 <field name="state"/>
-                <field name="request_count" type="measure"/>
             </graph>
         </field>
     </record>
@@ -110,7 +109,6 @@
             <pivot string="Análisis de clientes distribuidores">
                 <field name="state" type="row"/>
                 <field name="segment_id" type="col"/>
-                <field name="request_count" type="measure"/>
             </pivot>
         </field>
     </record>

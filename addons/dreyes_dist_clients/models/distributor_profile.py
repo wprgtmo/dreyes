@@ -12,7 +12,6 @@ from odoo.exceptions import UserError
 class DreyesDistributorProfile(models.Model):
     _inherit = "dreyes.distributor.profile"
 
-    request_count = fields.Integer(string="Solicitudes", default=1, readonly=True)
     contact_email = fields.Char(string="Correo", related="partner_id.email", store=True, readonly=False)
     contact_phone = fields.Char(string="Teléfono", related="partner_id.phone", store=True, readonly=False)
     city = fields.Char(string="Ciudad", related="partner_id.city", store=True, readonly=False)

@@ -6,7 +6,7 @@
     
     "version": "19.0.1.0.0",
     "author": "Wilfredo",
-    "website": "https://dreyeslatinmarket,com",
+    "website": "https://dreyeslatinmarket.com",
     "category": "DReyes/Portal",
     
     "application": True,

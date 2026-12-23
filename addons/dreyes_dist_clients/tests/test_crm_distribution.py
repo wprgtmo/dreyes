@@ -123,8 +123,6 @@ class TestCRMDistribution(TransactionCase):
         customer.action_distribution_send_to_review()
         with self.assertRaises(UserError):
             customer.action_distribution_mark_reviewed()
-        with self.assertRaises(UserError):
-            customer.action_distribution_approve_historical()
 
     def test_creation_reuses_commercial_customer_without_accounts_or_emails(self):
         customer = self._customer(self.new_partner)
