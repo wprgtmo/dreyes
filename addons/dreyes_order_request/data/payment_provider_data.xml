@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+
+    <!-- Enabled but not published: each website decides whether its customers see it. -->
+    <record id="payment_provider_order_request" model="payment.provider">
+        <field name="name">Solicitud de pedido</field>
+        <field name="image_128" type="base64" file="dreyes_order_request/static/img/order_request.png"/>
+        <field name="module_id" ref="base.module_dreyes_order_request"/>
+        <field name="code">custom</field>
+        <field name="custom_mode">order_request</field>
+        <field name="company_id" ref="base.main_company"/>
+        <field
+            name="payment_method_ids"
+            eval="[Command.set([ref('dreyes_order_request.payment_method_order_request')])]"
+        />
+        <field name="redirect_form_view_id" ref="payment_custom.redirect_form"/>
+        <field name="state">enabled</field>
+        <field name="is_published">False</field>
+        <field name="pending_msg" type="html">
+<p>Recibimos su solicitud de pedido. Verificaremos la disponibilidad de los productos y le confirmaremos el pedido antes del despacho. No se ha realizado ningún cobro.</p>
+        </field>
+    </record>
+
+</odoo>
