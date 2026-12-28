@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <record id="payment_method_order_request" model="payment.method">
+        <field name="name">Solicitud de pedido</field>
+        <field name="code">order_request</field>
+        <field name="sequence">1000</field>
+        <field name="image" type="base64" file="dreyes_order_request/static/img/order_request.png"/>
+        <field name="support_tokenization">False</field>
+        <field name="support_express_checkout">False</field>
+        <field name="support_refund">none</field>
+    </record>
+
+</odoo>

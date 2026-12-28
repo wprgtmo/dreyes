@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <record id="view_order_form_order_request" model="ir.ui.view">
+        <field name="name">sale.order.form.dreyes.order.request</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sale.view_order_form"/>
+        <field name="arch" type="xml">
+            <field name="payment_term_id" position="after">
+                <field name="dreyes_order_request_state" widget="badge" invisible="not dreyes_order_request_state"
+                       decoration-warning="dreyes_order_request_state == 'pending'"
+                       decoration-success="dreyes_order_request_state == 'confirmed'"
+                       decoration-danger="dreyes_order_request_state == 'rejected'"/>
+            </field>
+        </field>
+    </record>
+
+    <record id="sale_order_tree_order_request" model="ir.ui.view">
+        <field name="name">sale.order.list.dreyes.order.request</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sale.sale_order_tree"/>
+        <field name="arch" type="xml">
+            <field name="state" position="after">
+                <field name="dreyes_order_request_state" widget="badge" optional="show"
+                       decoration-warning="dreyes_order_request_state == 'pending'"
+                       decoration-success="dreyes_order_request_state == 'confirmed'"
+                       decoration-danger="dreyes_order_request_state == 'rejected'"/>
+            </field>
+        </field>
+    </record>
+
+    <record id="view_sales_order_filter_order_request" model="ir.ui.view">
+        <field name="name">sale.order.search.dreyes.order.request</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sale.view_sales_order_filter"/>
+        <field name="arch" type="xml">
+            <filter name="activities_overdue" position="before">
+                <separator/>
+                <filter string="Solicitudes pendientes" name="dreyes_order_request_pending"
+                        domain="[('dreyes_order_request_state', '=', 'pending')]"/>
+                <filter string="Solicitudes de pedido" name="dreyes_order_request"
+                        domain="[('dreyes_order_request_state', '!=', False)]"/>
+                <separator/>
+            </filter>
+        </field>
+    </record>
+
+</odoo>
