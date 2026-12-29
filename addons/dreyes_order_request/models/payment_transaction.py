@@ -10,13 +10,17 @@ class PaymentTransaction(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        """Refuse any other payment of an order request until sales confirms it.
+        """Apply the purchase mode of the website, whatever the route that creates the transaction.
+
+        Also refuse any other payment of an order request until sales confirms it.
 
         Paying (or signing) the sent quotation would confirm it and create the delivery
         without the availability check; this also covers the portal routes called directly.
         """
         txs = super().create(vals_list)
         for tx in txs:
+            if not tx.sale_order_ids._dreyes_allows_provider(tx.provider_id):
+                raise ValidationError(_("Esta forma de pago no está disponible para este pago."))
             if tx.provider_id.custom_mode != const.CUSTOM_MODE and tx.sale_order_ids._dreyes_pending_requests():
                 raise ValidationError(_(
                     "Este pedido está pendiente de verificación: no se puede pagar hasta que ventas lo confirme."

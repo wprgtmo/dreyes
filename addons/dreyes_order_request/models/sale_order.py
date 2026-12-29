@@ -18,6 +18,19 @@ class SaleOrder(models.Model):
              "ventas verifica la disponibilidad antes de confirmarlo.",
     )
 
+    def _dreyes_allows_provider(self, provider):
+        """Whether ``provider`` may be used to pay these orders (an empty recordset: no order).
+
+        The purchase mode of a website only governs its new orders: a quotation of the shop.
+        An order request is only a way to send such an order; anything else (a confirmed order,
+        an invoice, a quotation made in the backend, a payment link) is paid online as usual.
+        """
+        is_request = provider.custom_mode == const.CUSTOM_MODE
+        checkout = len(self) == 1 and self.state in ("draft", "sent") and self.website_id
+        if not checkout:
+            return not is_request
+        return self.website_id._dreyes_allows_provider(provider)
+
     def _dreyes_pending_requests(self):
         return self.filtered(lambda so: so.dreyes_order_request_state == "pending")
 

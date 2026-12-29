@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <!-- Confirmation page of an order request: nothing was paid nor confirmed yet. -->
+    <template id="confirmation_order_request" inherit_id="website_sale.confirmation">
+        <xpath expr="//div[@id='order_name']/preceding-sibling::div[1]/h3" position="attributes">
+            <attribute name="t-if">not order.dreyes_order_request_state</attribute>
+        </xpath>
+        <xpath expr="//div[@id='order_name']/preceding-sibling::div[1]/h3" position="after">
+            <h3 t-if="order.dreyes_order_request_state">Recibimos su solicitud de pedido.</h3>
+        </xpath>
+        <xpath expr="//div[@id='order_name']/h5/span[1]" position="attributes">
+            <attribute name="t-if">not order.dreyes_order_request_state</attribute>
+        </xpath>
+        <xpath expr="//div[@id='order_name']/h5/span[1]" position="after">
+            <span t-if="order.dreyes_order_request_state">Solicitud de pedido</span>
+        </xpath>
+    </template>
+
+</odoo>
