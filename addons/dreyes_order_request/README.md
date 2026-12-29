@@ -15,4 +15,9 @@ Forma de pago **"Solicitud de pedido"** para el eCommerce: el cliente termina el
 - Confirmar la cotización crea la entrega y marca la solicitud como confirmada; cancelarla la marca como rechazada y cancela su transacción. Una solicitud rechazada que vuelve a cotización queda otra vez pendiente.
 - Mientras está pendiente, el cliente no puede aceptarla ni pagarla desde el portal, y no se admite ningún pago de la orden con otra forma de pago.
 - No se envía el correo nativo de "pago pendiente": el cliente no pagó nada.
+- **Avisos de una solicitud nueva** (una sola vez, aunque la transacción se reprocese):
+  - al cliente, un correo de acuse de recibo con el detalle de la orden (plantilla editable "Solicitud de pedido: acuse de recibo al cliente");
+  - al vendedor, al responsable y a los miembros del equipo de ventas de la orden (o del sitio), una nota en la orden que les llega por correo (plantilla "Solicitud de pedido: aviso al equipo de ventas");
+  - una actividad "Verificar disponibilidad" para el vendedor de la orden, si no el responsable del equipo, si no el vendedor del sitio (sin el correo automático de "actividad asignada"); se cierra al confirmar la orden, se elimina al rechazarla y vuelve si la solicitud rechazada regresa a cotización. Si no hay a quién asignarla, queda una advertencia en el log;
+  - un aviso que falla (por ejemplo, una plantilla con errores) queda en el log y no impide registrar la solicitud.
 - El stock sigue el ajuste "Permitir pedir sin stock" de cada producto (`website_sale_stock`): la solicitud de pedido no lo cambia.
