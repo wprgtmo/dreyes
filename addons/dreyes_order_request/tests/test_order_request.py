@@ -136,6 +136,144 @@ class TestOrderRequest(TransactionCase):
 
 
 @tagged("post_install", "-at_install")
+class TestOrderRequestNotices(TestOrderRequest):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        Users = cls.env["res.users"].with_context(no_reset_password=True)
+        group = cls.env.ref("sales_team.group_sale_salesman")
+        cls.seller, cls.leader, cls.member = (Users.create({
+            "name": name, "login": f"order_request_{name}", "email": f"{name}@example.com",
+            "group_ids": [Command.link(group.id)],
+        }) for name in ("seller", "leader", "member"))
+        cls.team = cls.env["crm.team"].create({
+            "name": "Order request team", "user_id": cls.leader.id, "member_ids": [Command.set(cls.member.ids)],
+        })
+        cls.website.salesteam_id = cls.team
+
+    def _order(self, **values):
+        order = super()._order()
+        order.write({"team_id": self.team.id, "user_id": self.seller.id, **values})
+        return order
+
+    def _messages(self, order, subtype_xmlid):
+        return order.message_ids.filtered(lambda m: m.subtype_id == self.env.ref(subtype_xmlid))
+
+    def _activities(self, order):
+        activity_type = self.env.ref("dreyes_order_request.mail_activity_type_verify_availability")
+        return order.activity_ids.filtered(lambda a: a.activity_type_id == activity_type)
+
+    def test_a_new_request_notifies_the_customer_the_team_and_the_salesperson(self):
+        order = self._order()
+        public = self.env.ref("base.public_user")
+        tx = self._transaction(order)
+        tx._set_pending()
+        # The landing page post-processes the transaction as the public user.
+        tx.with_user(public).sudo()._post_process()
+
+        customer = self._messages(order, "dreyes_order_request.mt_order_request_customer_notice")
+        self.assertEqual(len(customer), 1)
+        self.assertEqual(customer.partner_ids, self.partner)
+        self.assertIn(order.name, customer.subject)
+        self.assertIn(self.product.display_name, customer.body)
+        self.assertEqual(customer.author_id, order.company_id.partner_id)
+
+        note = self._messages(order, "mail.mt_note").filtered(lambda m: "Nueva solicitud" in (m.subject or ""))
+        self.assertEqual(len(note), 1)
+        self.assertEqual(note.partner_ids, (self.seller | self.leader | self.member).partner_id)
+        self.assertNotIn(self.partner, note.partner_ids)
+
+        activity = self._activities(order)
+        self.assertEqual(len(activity), 1)
+        self.assertEqual(activity.user_id, self.seller)
+
+    def test_reprocessing_the_transaction_does_not_repeat_the_notices(self):
+        order = self._order()
+        tx = self._request(order)
+        count = len(order.message_ids)
+        tx._post_process()
+        self.assertEqual(len(order.message_ids), count)
+        self.assertEqual(len(self._activities(order)), 1)
+
+    def test_without_salesperson_the_team_leader_verifies(self):
+        order = self._order(user_id=False)
+        self._request(order)
+        self.assertEqual(self._activities(order).user_id, self.leader)
+
+    def test_the_verification_activity_closes_when_sales_decides(self):
+        confirmed, rejected = self._order(), self._order()
+        self._request(confirmed)
+        self._request(rejected)
+        confirmed.action_confirm()
+        rejected._action_cancel()
+        self.assertFalse(self._activities(confirmed))
+        self.assertFalse(self._activities(rejected))
+
+    def test_no_assignment_email_from_the_public_user(self):
+        order = self._order()
+        tx = self._transaction(order)
+        tx._set_pending()
+        tx.with_user(self.env.ref("base.public_user")).sudo()._post_process()
+        self.assertTrue(self._activities(order))
+        self.assertFalse(order.message_ids.filtered(lambda m: "assigned to you" in (m.subject or "")))
+        self.assertFalse(self.env["mail.message"].search([
+            ("model", "=", "sale.order"), ("res_id", "=", order.id),
+            ("author_id", "=", self.env.ref("base.public_partner").id)]))
+
+    def test_a_reopened_request_is_verified_again(self):
+        order = self._order()
+        self._request(order)
+        order._action_cancel()
+        self.assertFalse(self._activities(order))
+        count = len(order.message_ids.filtered(lambda m: m.message_type == "comment"))
+        order.action_draft()
+        self.assertEqual(order.dreyes_order_request_state, "pending")
+        self.assertEqual(self._activities(order).user_id, self.seller)
+        # No new email to the customer or the team.
+        self.assertEqual(len(order.message_ids.filtered(lambda m: m.message_type == "comment")), count)
+
+    def test_a_failing_notice_does_not_block_the_request(self):
+        order = self._order()
+        with patch.object(type(order), "_dreyes_post_request_notice", side_effect=ValueError("broken template")), \
+                self.assertLogs("odoo.addons.dreyes_order_request.models.sale_order", level="ERROR"):
+            tx = self._request(order)
+        self.assertEqual(tx.state, "pending")
+        self.assertEqual(order.dreyes_order_request_state, "pending")
+        self.assertFalse(self._activities(order))
+
+    def test_the_website_salesperson_verifies_when_the_team_has_no_leader(self):
+        website_seller = self.env["res.users"].with_context(no_reset_password=True).create({
+            "name": "website seller", "login": "order_request_website_seller", "email": "ws@example.com",
+            "group_ids": [Command.link(self.env.ref("sales_team.group_sale_salesman").id)],
+        })
+        self.website.salesperson_id = website_seller
+        self.team.user_id = False
+        order = self._order(user_id=False)
+        self._request(order)
+        self.assertEqual(self._activities(order).user_id, website_seller)
+
+    def test_a_request_nobody_can_verify_is_logged(self):
+        self.team.write({"user_id": False, "member_ids": [Command.clear()]})
+        self.website.salesperson_id = False
+        order = self._order(user_id=False)
+        with self.assertLogs("odoo.addons.dreyes_order_request.models.sale_order", level="WARNING") as logs:
+            self._request(order)
+        self.assertIn(order.name, logs.output[0])
+        self.assertFalse(self._activities(order))
+
+    def test_other_payments_send_no_request_notice(self):
+        wire = self.env["payment.provider"].create({
+            "name": "Wire transfer test", "code": "custom", "custom_mode": "wire_transfer", "state": "test",
+        })
+        order = self._order()
+        tx = self._transaction(order, provider=wire, method=wire.payment_method_ids[:1] or self.method)
+        tx._set_pending()
+        tx._post_process()
+        self.assertFalse(self._messages(order, "dreyes_order_request.mt_order_request_customer_notice"))
+        self.assertFalse(self._activities(order))
+
+
+@tagged("post_install", "-at_install")
 class TestOrderRequestCheckout(HttpCase):
     def test_checkout_with_order_request_sends_the_quotation_without_payment(self):
         provider = self.env.ref("dreyes_order_request.payment_provider_order_request")

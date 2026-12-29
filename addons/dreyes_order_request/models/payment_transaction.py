@@ -37,7 +37,10 @@ class PaymentTransaction(models.Model):
         request_txs = self.filtered(
             lambda tx: tx.provider_id.custom_mode == const.CUSTOM_MODE and tx.state == "pending"
         )
-        request_txs.sale_order_ids.filtered(
+        new_requests = request_txs.sale_order_ids.filtered(
             lambda so: so.state in ("draft", "sent") and not so.dreyes_order_request_state
-        ).write({"dreyes_order_request_state": "pending"})
+        )
+        new_requests.write({"dreyes_order_request_state": "pending"})
         super()._post_process()
+        # Only orders that just became requests: reprocessing the transaction notifies nobody.
+        new_requests.sudo()._dreyes_notify_new_request()
