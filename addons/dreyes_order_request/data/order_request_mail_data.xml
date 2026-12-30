@@ -59,5 +59,66 @@
 </div>
             </field>
         </record>
+        <record id="mail_template_order_request_confirmed" model="mail.template">
+            <field name="name">Solicitud de pedido: confirmada</field>
+            <field name="model_id" ref="sale.model_sale_order"/>
+            <field name="subject">Confirmamos su pedido {{ object.name }}</field>
+            <field name="email_from">{{ object.company_id.email_formatted or object.user_id.email_formatted }}</field>
+            <field name="lang">{{ object.partner_id.lang }}</field>
+            <field name="auto_delete" eval="True"/>
+            <field name="body_html" type="html">
+<div>
+    <t t-set="changes" t-value="object._dreyes_request_changes()"/>
+    <p>Hola <t t-out="object.partner_id.name"/>:</p>
+    <p>Confirmamos su pedido <strong t-out="object.name"/>. Lo estamos preparando para el despacho.</p>
+    <t t-if="changes">
+        <p>Ajustamos su pedido según la disponibilidad:</p>
+        <table style="border-collapse: collapse; width: 100%;">
+            <tr>
+                <th style="text-align: left; border-bottom: 1px solid #ccc; padding: 4px;">Producto</th>
+                <th style="text-align: right; border-bottom: 1px solid #ccc; padding: 4px;">Solicitado</th>
+                <th style="text-align: right; border-bottom: 1px solid #ccc; padding: 4px;">Confirmado</th>
+            </tr>
+            <tr t-foreach="changes" t-as="change">
+                <td style="padding: 4px;" t-out="change['product']"/>
+                <td style="text-align: right; padding: 4px;"><t t-out="change['requested']"/> <t t-out="change['requested_uom']"/></td>
+                <td style="text-align: right; padding: 4px;"><t t-out="change['final']"/> <t t-out="change['final_uom']"/></td>
+            </tr>
+        </table>
+        <p>Su pedido final:</p>
+    </t>
+    <table style="border-collapse: collapse; width: 100%;">
+        <tr>
+            <th style="text-align: left; border-bottom: 1px solid #ccc; padding: 4px;">Producto</th>
+            <th style="text-align: right; border-bottom: 1px solid #ccc; padding: 4px;">Cantidad</th>
+            <th style="text-align: right; border-bottom: 1px solid #ccc; padding: 4px;">Subtotal</th>
+        </tr>
+        <tr t-foreach="object.order_line.filtered(lambda l: not l.display_type)" t-as="line">
+            <td style="padding: 4px;" t-out="line.product_id.display_name"/>
+            <td style="text-align: right; padding: 4px;"><t t-out="line.product_uom_qty"/> <t t-out="line.product_uom_id.name"/></td>
+            <td style="text-align: right; padding: 4px;" t-out="line.price_subtotal" t-options="{'widget': 'monetary', 'display_currency': object.currency_id}"/>
+        </tr>
+    </table>
+    <p style="text-align: right;"><strong>Total: <t t-out="object.amount_total" t-options="{'widget': 'monetary', 'display_currency': object.currency_id}"/></strong></p>
+</div>
+            </field>
+        </record>
+        <record id="mail_template_order_request_rejected" model="mail.template">
+            <field name="name">Solicitud de pedido: rechazada</field>
+            <field name="model_id" ref="sale.model_sale_order"/>
+            <field name="subject">No pudimos confirmar su solicitud de pedido {{ object.name }}</field>
+            <field name="email_from">{{ object.company_id.email_formatted or object.user_id.email_formatted }}</field>
+            <field name="lang">{{ object.partner_id.lang }}</field>
+            <field name="auto_delete" eval="True"/>
+            <field name="body_html" type="html">
+<div>
+    <p>Hola <t t-out="object.partner_id.name"/>:</p>
+    <p>Lamentablemente no pudimos confirmar su solicitud de pedido <strong t-out="object.name"/>.
+        No se ha realizado ningún cobro.</p>
+    <p><strong>Motivo:</strong> <t t-out="object.dreyes_order_request_reason"/></p>
+    <p>Si tiene preguntas, responda a este correo.</p>
+</div>
+            </field>
+        </record>
     </data>
 </odoo>

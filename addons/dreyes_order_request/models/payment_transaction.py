@@ -41,6 +41,7 @@ class PaymentTransaction(models.Model):
             lambda so: so.state in ("draft", "sent") and not so.dreyes_order_request_state
         )
         new_requests.write({"dreyes_order_request_state": "pending"})
+        new_requests._dreyes_snapshot_request()
         super()._post_process()
         # Only orders that just became requests: reprocessing the transaction notifies nobody.
         new_requests.sudo()._dreyes_notify_new_request()

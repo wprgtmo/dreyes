@@ -2,6 +2,8 @@
 import logging
 
 from odoo import Command, _, fields, models
+from odoo.exceptions import UserError
+from odoo.tools import float_compare
 
 from odoo.addons.dreyes_order_request import const
 
@@ -21,6 +23,11 @@ class SaleOrder(models.Model):
         help="Pedido enviado desde la tienda con la forma de pago \"Solicitud de pedido\": "
              "ventas verifica la disponibilidad antes de confirmarlo.",
     )
+    dreyes_requested_lines = fields.Json(
+        string="Líneas solicitadas", readonly=True, copy=False,
+        help="Lo que pidió el cliente, para indicarle los cambios al confirmar la orden.",
+    )
+    dreyes_order_request_reason = fields.Text(string="Motivo del rechazo", readonly=True, copy=False)
 
     def _dreyes_allows_provider(self, provider):
         """Whether ``provider`` may be used to pay these orders (an empty recordset: no order).
@@ -58,16 +65,21 @@ class SaleOrder(models.Model):
                 return user
         return self.env["res.users"]
 
-    def _dreyes_post_request_notice(self, template_xmlid, partners, subtype_xmlid):
+    CUSTOMER_SUBTYPE = "dreyes_order_request.mt_order_request_customer_notice"
+
+    def _dreyes_post_request_notice(self, template_xmlid, partners, subtype_xmlid, author=None):
+        """Post ``template_xmlid`` on the order, notifying ``partners``.
+
+        By default on behalf of the company: whoever runs the post-processing of a new request
+        is the public user, the customer or a cron.
+        """
         self.ensure_one()
         template = self.env.ref(template_xmlid)
-        # Sent on behalf of the company: whoever runs the post-processing is the public user,
-        # the customer or a cron.
         email_from = template.email_from and template._render_field("email_from", self.ids)[self.id]
         return self.message_post_with_source(
             template, message_type="comment", subtype_xmlid=subtype_xmlid,
             partner_ids=[Command.set(partners.ids)],
-            author_id=self.company_id.partner_id.id,
+            author_id=(author or self.company_id.partner_id).id,
             email_from=email_from or self.company_id.email_formatted,
         )
 
@@ -83,7 +95,7 @@ class SaleOrder(models.Model):
                         # Own subtype: the followers are not subscribed to it, only the customer gets it.
                         order._dreyes_post_request_notice(
                             "dreyes_order_request.mail_template_order_request_received",
-                            order.partner_id, "dreyes_order_request.mt_order_request_customer_notice",
+                            order.partner_id, self.CUSTOMER_SUBTYPE,
                         )
                     order._dreyes_post_request_notice(
                         "dreyes_order_request.mail_template_order_request_team",
@@ -111,6 +123,99 @@ class SaleOrder(models.Model):
                 note=_("Verificar la disponibilidad de la solicitud de pedido %s", order.name),
             )
 
+    def _dreyes_notify_customer(self, template_xmlid):
+        """A notice of the salesperson's decision to the customer, authored by the salesperson."""
+        for order in self:
+            if order.partner_id.email:
+                # Own subtype: the followers are not subscribed to it, only the customer gets it.
+                order._dreyes_post_request_notice(
+                    template_xmlid, order.partner_id, self.CUSTOMER_SUBTYPE, author=self.env.user.partner_id,
+                )
+
+    # Verification -------------------------------------------------------------
+
+    def _dreyes_request_lines(self):
+        """The lines the customer chooses: no sections, notes or shipping."""
+        return self.order_line.filtered(
+            lambda line: not line.display_type and not (line._fields.get("is_delivery") and line.is_delivery)
+        )
+
+    def _dreyes_snapshot_request(self):
+        """Keep what the customer asked for, to tell them what changed on confirmation."""
+        for order in self:
+            order.dreyes_requested_lines = [{
+                "line": line.id,
+                "product_id": line.product_id.id,
+                "product": line.product_id.display_name,
+                "qty": line.product_uom_qty,
+                "uom_id": line.product_uom_id.id,
+                "uom": line.product_uom_id.name,
+            } for line in order._dreyes_request_lines()]
+
+    def _dreyes_request_changes(self):
+        """What changed against the request: dicts product, requested, requested_uom, final, final_uom.
+
+        A removed line has ``final`` 0, an added line ``requested`` 0. Without the snapshot of
+        the request the changes are unknown: none are reported.
+        """
+        self.ensure_one()
+        requested = self.dreyes_requested_lines
+        if not requested:
+            return []
+        lines = self._dreyes_request_lines()
+        kept_ids = set()
+        changes = []
+        for item in requested:
+            line = lines.filtered(lambda l: l.id == item["line"] and l.product_id.id == item["product_id"])
+            if not line:
+                changes.append({"product": item["product"], "requested": item["qty"], "final": 0.0,
+                                "requested_uom": item["uom"], "final_uom": item["uom"]})
+                continue
+            kept_ids.add(line.id)
+            same_qty = line.product_uom_id.id == item["uom_id"] and not float_compare(
+                line.product_uom_qty, item["qty"], precision_rounding=line.product_uom_id.rounding or 0.01)
+            if not same_qty:
+                changes.append({"product": item["product"], "requested": item["qty"], "requested_uom": item["uom"],
+                                "final": line.product_uom_qty, "final_uom": line.product_uom_id.name})
+        for line in lines.filtered(lambda l: l.id not in kept_ids):
+            changes.append({"product": line.product_id.display_name,
+                            "requested": 0.0, "requested_uom": line.product_uom_id.name,
+                            "final": line.product_uom_qty, "final_uom": line.product_uom_id.name})
+        return changes
+
+    def action_dreyes_reject_request(self):
+        self.ensure_one()
+        return {
+            "type": "ir.actions.act_window",
+            "name": _("Rechazar solicitud de pedido"),
+            "res_model": "dreyes.order.request.reject",
+            "view_mode": "form",
+            "target": "new",
+            "context": {"default_order_id": self.id},
+        }
+
+    def _dreyes_reject_request(self, reason):
+        """Cancel the pending request with ``reason`` and tell the customer."""
+        self.ensure_one()
+        if self.dreyes_order_request_state != "pending" or self.state not in ("draft", "sent"):
+            raise UserError(_("Sólo se pueden rechazar las solicitudes de pedido pendientes."))
+        reason = (reason or "").strip()
+        if not reason:
+            raise UserError(_("Indique el motivo del rechazo."))
+        self.dreyes_order_request_reason = reason
+        super(SaleOrder, self).action_cancel()
+        self._dreyes_notify_customer("dreyes_order_request.mail_template_order_request_rejected")
+
+    def action_cancel(self):
+        """Override of `sale`: from the order's Cancel button, a pending request is rejected with
+        a reason, through the wizard. Code that cancels orders keeps cancelling them.
+        """
+        if self.env.context.get("dreyes_reject_wizard") and self._dreyes_pending_requests():
+            if len(self) > 1:
+                raise UserError(_("Rechace las solicitudes de pedido una por una, indicando el motivo."))
+            return self.action_dreyes_reject_request()
+        return super().action_cancel()
+
     def _dreyes_pending_requests(self):
         return self.filtered(lambda so: so.dreyes_order_request_state == "pending")
 
@@ -121,6 +226,7 @@ class SaleOrder(models.Model):
         )
         confirmed.write({"dreyes_order_request_state": "confirmed"})
         confirmed.activity_feedback([self.VERIFY_ACTIVITY])
+        confirmed._dreyes_notify_customer("dreyes_order_request.mail_template_order_request_confirmed")
         return res
 
     def _action_cancel(self):
@@ -139,7 +245,7 @@ class SaleOrder(models.Model):
         res = super().action_draft()
         # Back to a quotation: the request has to be verified again.
         reopened = rejected.filtered(lambda so: so.state == "draft")
-        reopened.write({"dreyes_order_request_state": "pending"})
+        reopened.write({"dreyes_order_request_state": "pending", "dreyes_order_request_reason": False})
         reopened.sudo()._dreyes_schedule_verification()
         return res
 
