@@ -12,7 +12,12 @@ Forma de pago **"Solicitud de pedido"** para el eCommerce: el cliente termina el
 - Textos del checkout: botón "Confirmar orden" en lugar de "Pagar ahora" (con *Solicitud de pedido* y con *Ambas*) y página de confirmación "Recibimos su solicitud de pedido".
 - Al instalarse, la forma de pago queda habilitada pero sin publicar (una copia por compañía).
 - La orden lleva el estado de la solicitud (`Pendiente de verificación`, `Confirmada`, `Rechazada`), visible en la orden, en la lista de cotizaciones y con los filtros "Solicitudes pendientes" y "Solicitudes de pedido".
-- Confirmar la cotización crea la entrega y marca la solicitud como confirmada; cancelarla la marca como rechazada y cancela su transacción. Una solicitud rechazada que vuelve a cotización queda otra vez pendiente.
+- **Verificación en el backend** (*Ventas → Órdenes → Solicitudes de pedido*, con el filtro "Solicitudes pendientes" activo):
+  - la orden pendiente muestra un aviso y, por línea, la cantidad libre en su almacén ("Disponible"), en rojo cuando no alcanza; el vendedor puede ajustar cantidades o quitar líneas;
+  - **Confirmar** crea la entrega, marca la solicitud como confirmada y le envía al cliente la orden final, indicando los cambios frente a lo que pidió (se guarda lo pedido al recibir la solicitud);
+  - **Rechazar solicitud** (también el botón Cancelar de la orden) abre un asistente que exige el motivo: cancela la orden y su transacción y le envía al cliente el aviso con el motivo, que queda visible en la orden. La cancelación masiva desde la lista no admite solicitudes pendientes; el código que cancela órdenes las sigue cancelando (quedan rechazadas, sin aviso).
+  - Al actualizar a 19.0.1.3.0, las solicitudes pendientes toman sus líneas actuales como lo solicitado; sin ese registro, el correo de confirmación no indica cambios.
+  - Una solicitud rechazada que vuelve a cotización queda otra vez pendiente.
 - Mientras está pendiente, el cliente no puede aceptarla ni pagarla desde el portal, y no se admite ningún pago de la orden con otra forma de pago.
 - No se envía el correo nativo de "pago pendiente": el cliente no pagó nada.
 - **Avisos de una solicitud nueva** (una sola vez, aunque la transacción se reprocese):

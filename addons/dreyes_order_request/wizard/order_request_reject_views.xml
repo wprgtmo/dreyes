@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="order_request_reject_view_form" model="ir.ui.view">
+        <field name="name">dreyes.order.request.reject.form</field>
+        <field name="model">dreyes.order.request.reject</field>
+        <field name="arch" type="xml">
+            <form string="Rechazar solicitud de pedido">
+                <p>La orden se cancela y el cliente recibe un aviso con el motivo.</p>
+                <group>
+                    <field name="order_id"/>
+                    <field name="reason" placeholder="Por ejemplo: no tenemos existencias de ..."/>
+                </group>
+                <footer>
+                    <button string="Rechazar" name="action_reject" type="object" class="btn-primary" data-hotkey="q"/>
+                    <button string="Descartar" special="cancel" data-hotkey="x"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

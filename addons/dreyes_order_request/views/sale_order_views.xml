@@ -6,6 +6,37 @@
         <field name="model">sale.order</field>
         <field name="inherit_id" ref="sale.view_order_form"/>
         <field name="arch" type="xml">
+            <xpath expr="//header/button[@name='action_cancel']" position="attributes">
+                <attribute name="context">{'dreyes_reject_wizard': True}</attribute>
+            </xpath>
+            <xpath expr="//header" position="inside">
+                <button string="Rechazar solicitud" name="action_dreyes_reject_request" type="object"
+                        invisible="dreyes_order_request_state != 'pending' or state not in ('draft', 'sent')"/>
+            </xpath>
+            <xpath expr="//sheet" position="before">
+                <div class="alert alert-warning mb-0" role="alert"
+                     invisible="dreyes_order_request_state != 'pending' or state not in ('draft', 'sent')">
+                    <strong>Solicitud de pedido pendiente de verificación.</strong>
+                    Revise la disponibilidad de cada línea, ajuste las cantidades o quite líneas si hace falta,
+                    y confirme la orden o rechace la solicitud. Al confirmar, el cliente recibe la orden final
+                    con los cambios frente a lo que pidió.
+                </div>
+                <div class="alert alert-danger mb-0" role="alert"
+                     invisible="dreyes_order_request_state != 'rejected' or not dreyes_order_request_reason">
+                    <strong>Solicitud rechazada:</strong> <field name="dreyes_order_request_reason" class="d-inline"/>
+                </div>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list" position="attributes">
+                <attribute name="decoration-danger">dreyes_short_of_stock</attribute>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list/field[@name='product_uom_qty']" position="after">
+                <field name="dreyes_show_availability" column_invisible="True"/>
+                <field name="dreyes_short_of_stock" column_invisible="True"/>
+                <field name="free_qty_today" string="Disponible"
+                       column_invisible="parent.dreyes_order_request_state != 'pending'"
+                       invisible="not dreyes_show_availability"
+                       decoration-danger="dreyes_short_of_stock" decoration-bf="dreyes_short_of_stock"/>
+            </xpath>
             <field name="payment_term_id" position="after">
                 <field name="dreyes_order_request_state" widget="badge" invisible="not dreyes_order_request_state"
                        decoration-warning="dreyes_order_request_state == 'pending'"
@@ -44,5 +75,22 @@
             </filter>
         </field>
     </record>
+
+    <record id="action_order_requests" model="ir.actions.act_window">
+        <field name="name">Solicitudes de pedido</field>
+        <field name="res_model">sale.order</field>
+        <field name="view_mode">list,form,kanban,activity</field>
+        <field name="view_id" ref="sale.view_quotation_tree"/>
+        <field name="search_view_id" ref="sale.sale_order_view_search_inherit_quotation"/>
+        <field name="domain">[('dreyes_order_request_state', '!=', False)]</field>
+        <field name="context">{'search_default_dreyes_order_request_pending': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No hay solicitudes de pedido pendientes</p>
+            <p>Las solicitudes que los clientes envían desde la tienda aparecen aquí para verificar la disponibilidad.</p>
+        </field>
+    </record>
+
+    <menuitem id="menu_order_requests" action="action_order_requests" parent="sale.sale_order_menu"
+              groups="sales_team.group_sale_salesman" sequence="15"/>
 
 </odoo>

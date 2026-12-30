@@ -3,8 +3,9 @@ import importlib.util
 from unittest.mock import patch
 
 from odoo import Command
-from odoo.exceptions import ValidationError
+from odoo.exceptions import UserError, ValidationError
 from odoo.tools.misc import file_path
+from odoo.tools.safe_eval import safe_eval
 from odoo.tests import HttpCase, JsonRpcException, TransactionCase, tagged
 
 from odoo.addons.sale.models.sale_order import SaleOrder
@@ -271,6 +272,165 @@ class TestOrderRequestNotices(TestOrderRequest):
         tx._post_process()
         self.assertFalse(self._messages(order, "dreyes_order_request.mt_order_request_customer_notice"))
         self.assertFalse(self._activities(order))
+
+
+@tagged("post_install", "-at_install")
+class TestOrderRequestVerification(TestOrderRequest):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.other_product = cls.env["product.product"].create({
+            "name": "Second request product", "type": "consu", "is_storable": True, "list_price": 4.0,
+        })
+        cls.third_product = cls.env["product.product"].create({
+            "name": "Added by sales", "type": "consu", "is_storable": True, "list_price": 2.0,
+        })
+
+    def _customer_notices(self, order):
+        subtype = self.env.ref("dreyes_order_request.mt_order_request_customer_notice")
+        return order.message_ids.filtered(lambda m: m.subtype_id == subtype)
+
+    def test_the_menu_lists_the_pending_requests(self):
+        pending, confirmed = self._order(), self._order()
+        self._request(pending)
+        self._request(confirmed)
+        confirmed.action_confirm()
+        plain = self._order()
+        action = self.env.ref("dreyes_order_request.action_order_requests")
+        self.assertEqual(action.context, "{'search_default_dreyes_order_request_pending': 1}")
+        domain = safe_eval(action.domain) + [("dreyes_order_request_state", "=", "pending")]
+        found = self.env["sale.order"].search(domain)
+        self.assertIn(pending, found)
+        self.assertNotIn(confirmed, found)
+        self.assertNotIn(plain, found)
+
+    def test_availability_is_shown_and_shortages_highlighted(self):
+        order = self._order()  # 3 units, 10 in stock
+        order.order_line = [Command.create({"product_id": self.product.id, "product_uom_qty": 8}),
+                            Command.create({"product_id": self.other_product.id, "product_uom_qty": 1})]
+        self._request(order)
+        first, second, missing = order.order_line
+        self.assertTrue(all(order.order_line.mapped("dreyes_show_availability")))
+        self.assertEqual(first.free_qty_today, 10)
+        self.assertFalse(first.dreyes_short_of_stock)
+        # The second line of the same product only has what the first one leaves.
+        self.assertEqual(second.free_qty_today, 7)
+        self.assertTrue(second.dreyes_short_of_stock)
+        self.assertTrue(missing.dreyes_short_of_stock)
+        # Not shown on a plain quotation.
+        self.assertFalse(self._order().order_line.dreyes_show_availability)
+
+    def test_confirming_without_changes_sends_the_final_order(self):
+        order = self._order()
+        self._request(order)
+        self.assertEqual(order.dreyes_requested_lines[0]["qty"], 3)
+        order.action_confirm()
+        self.assertTrue(order.picking_ids)
+        self.assertEqual(order._dreyes_request_changes(), [])
+        notice = self._customer_notices(order).filtered(lambda m: "Confirmamos" in (m.subject or ""))
+        self.assertEqual(len(notice), 1)
+        self.assertEqual(notice.partner_ids, self.partner)
+        self.assertEqual(notice.author_id, self.env.user.partner_id)
+        self.assertNotIn("Ajustamos", notice.body)
+        self.assertIn(self.product.display_name, notice.body)
+
+    def test_confirming_with_changes_tells_the_customer_what_changed(self):
+        order = self._order()
+        order.order_line = [Command.create({"product_id": self.other_product.id, "product_uom_qty": 2})]
+        self._request(order)
+        first, second = order.order_line
+        first.product_uom_qty = 2
+        second.unlink()
+        order.order_line = [Command.create({"product_id": self.third_product.id, "product_uom_qty": 5})]
+        changes = {c["product"]: (c["requested"], c["final"]) for c in order._dreyes_request_changes()}
+        self.assertEqual(changes, {
+            self.product.display_name: (3, 2),
+            self.other_product.display_name: (2, 0),
+            self.third_product.display_name: (0, 5),
+        })
+        order.action_confirm()
+        notice = self._customer_notices(order).filtered(lambda m: "Confirmamos" in (m.subject or ""))
+        self.assertIn("Ajustamos", notice.body)
+        self.assertIn(self.other_product.display_name, notice.body)
+
+    def test_rejecting_requires_a_reason_cancels_and_tells_the_customer(self):
+        order = self._order()
+        self._request(order)
+        action = order.with_context(dreyes_reject_wizard=True).action_cancel()
+        self.assertEqual(action["res_model"], "dreyes.order.request.reject")
+        self.assertEqual(order.state, "sent")
+        Wizard = self.env["dreyes.order.request.reject"].with_context(action["context"])
+        with self.assertRaises(UserError):
+            Wizard.create({"reason": "   "}).action_reject()
+        self.assertEqual(order.state, "sent")
+        Wizard.create({"reason": "Sin existencias de <b>harina</b>"}).action_reject()
+        self.assertEqual(order.state, "cancel")
+        self.assertEqual(order.dreyes_order_request_state, "rejected")
+        self.assertEqual(order.dreyes_order_request_reason, "Sin existencias de <b>harina</b>")
+        notice = self._customer_notices(order).filtered(lambda m: "No pudimos" in (m.subject or ""))
+        self.assertEqual(notice.partner_ids, self.partner)
+        self.assertIn("Sin existencias de &lt;b&gt;harina&lt;/b&gt;", notice.body)
+        with self.assertRaises(UserError):
+            order._dreyes_reject_request("again")
+        # Reopened: verified again, the old reason is gone.
+        order.action_draft()
+        self.assertFalse(order.dreyes_order_request_reason)
+
+    def test_mass_cancel_refuses_pending_requests(self):
+        request, plain = self._order(), self._order()
+        self._request(request)
+        wizard = self.env["sale.mass.cancel.orders"].create({"sale_order_ids": [Command.set((request | plain).ids)]})
+        with self.assertRaises(UserError):
+            wizard.action_mass_cancel()
+        self.assertEqual(request.state, "sent")
+        self.env["sale.mass.cancel.orders"].create({"sale_order_ids": [Command.set(plain.ids)]}).action_mass_cancel()
+        self.assertEqual(plain.state, "cancel")
+
+    def test_code_that_cancels_a_request_still_cancels_it(self):
+        order = self._order()
+        self._request(order)
+        order.action_cancel()
+        self.assertEqual(order.state, "cancel")
+        self.assertEqual(order.dreyes_order_request_state, "rejected")
+
+    def test_no_snapshot_means_no_reported_changes(self):
+        order = self._order()
+        self._request(order)
+        order.dreyes_requested_lines = False
+        self.assertEqual(order._dreyes_request_changes(), [])
+        order.action_confirm()
+        notice = self._customer_notices(order).filtered(lambda m: "Confirmamos" in (m.subject or ""))
+        self.assertNotIn("Ajustamos", notice.body)
+
+    def test_upgrade_snapshots_the_pending_requests(self):
+        spec = importlib.util.spec_from_file_location(
+            "dreyes_order_request_snapshot_migration",
+            file_path("dreyes_order_request/migrations/19.0.1.3.0/post-migrate.py"))
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        order = self._order()
+        self._request(order)
+        order.dreyes_requested_lines = False
+        migration.migrate(self.env.cr, "19.0.1.2.0")
+        self.assertEqual(order.dreyes_requested_lines[0]["qty"], 3)
+        self.assertEqual(order._dreyes_request_changes(), [])
+
+    def test_each_column_shows_its_unit(self):
+        dozen = self.env.ref("uom.product_uom_dozen")
+        order = self._order()
+        order.order_line.product_uom_id = dozen
+        order.order_line.product_uom_qty = 2
+        self._request(order)
+        order.order_line.write({"product_uom_id": self.env.ref("uom.product_uom_unit").id, "product_uom_qty": 20})
+        change, = order._dreyes_request_changes()
+        self.assertEqual((change["requested"], change["requested_uom"]), (2, dozen.name))
+        self.assertEqual((change["final"], change["final_uom"]), (20, self.env.ref("uom.product_uom_unit").name))
+
+    def test_plain_quotations_cancel_as_usual(self):
+        order = self._order()
+        order.action_cancel()
+        self.assertEqual(order.state, "cancel")
+        self.assertFalse(order.dreyes_order_request_state)
 
 
 @tagged("post_install", "-at_install")
