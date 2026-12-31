@@ -613,3 +613,127 @@ class TestPurchaseMode(TransactionCase):
         self.request_provider.website_id = False
         migration.migrate(self.env.cr, "19.0.1.0.0")
         self.assertEqual((self.website | other).mapped("dreyes_purchase_mode"), ["both", "both"])
+
+
+@tagged("post_install", "-at_install")
+class TestOrderRequestPortal(HttpCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.provider = cls.env.ref("dreyes_order_request.payment_provider_order_request")
+        cls.method = cls.env.ref("dreyes_order_request.payment_method_order_request")
+        cls.website = cls.env["website"].get_current_website()
+        cls.website.dreyes_purchase_mode = "both"
+        cls.card = cls.env["payment.provider"].create({
+            "name": "Card test", "code": "custom", "custom_mode": "wire_transfer", "state": "test",
+            "is_published": True,
+            "payment_method_ids": [Command.set([cls.env.ref("payment_custom.payment_method_wire_transfer").id])],
+        })
+        cls.env.ref("payment_custom.payment_method_wire_transfer").active = True
+        cls.user = cls.env["res.users"].with_context(no_reset_password=True).create({
+            "name": "Portal requester", "login": "portal_requester", "password": "portal_requester",
+            "email": "requester@example.com", "group_ids": [Command.set([cls.env.ref("base.group_portal").id])],
+        })
+        cls.service = cls.env["product.product"].create({"name": "Portal service", "type": "service",
+                                                         "list_price": 10.0, "sale_ok": True})
+
+    def _request(self):
+        order = self.env["sale.order"].create({
+            "partner_id": self.user.partner_id.id, "website_id": self.website.id,
+            "require_signature": True, "require_payment": True,
+            "order_line": [Command.create({"product_id": self.service.id})],
+        })
+        tx = self.env["payment.transaction"].create({
+            "provider_id": self.provider.id, "payment_method_id": self.method.id,
+            "reference": self.env["payment.transaction"]._compute_reference("custom", prefix=order.name),
+            "amount": order.amount_total, "currency_id": order.currency_id.id,
+            "partner_id": order.partner_id.id, "sale_order_ids": [Command.set(order.ids)],
+        })
+        tx._set_pending()
+        tx._post_process()
+        self.assertEqual(order.dreyes_order_request_state, "pending")
+        return order
+
+    def test_the_customer_sees_the_state_of_each_request(self):
+        pending, rejected, confirmed = self._request(), self._request(), self._request()
+        rejected._dreyes_reject_request("Sin existencias")
+        confirmed.action_confirm()
+        self.authenticate("portal_requester", "portal_requester")
+
+        orders = self.url_open("/my/orders").text
+        for order in (pending, rejected, confirmed):
+            self.assertIn(order.name, orders)
+        self.assertIn("Pendiente de verificación", orders)
+        self.assertIn("Rechazado", orders)
+        self.assertIn("Confirmado", orders)
+        quotes = self.url_open("/my/quotes").text
+        self.assertNotIn(pending.name, quotes)
+
+        page = self.url_open(f"/my/orders/{pending.id}?payment_amount={pending.amount_total}").text
+        self.assertIn("Solicitud de pedido pendiente de verificación", page)
+        self.assertNotIn("o_payment_form", page)
+        self.assertNotIn('data-bs-target="#modalaccept"', page)
+        # Control: a quotation sent from the backend can be accepted and paid.
+        quotation = self.env["sale.order"].create({
+            "partner_id": self.user.partner_id.id, "require_signature": True, "require_payment": True,
+            "order_line": [Command.create({"product_id": self.service.id})],
+        })
+        quotation.action_quotation_sent()
+        page = self.url_open(f"/my/orders/{quotation.id}").text
+        self.assertIn('data-bs-target="#modalaccept"', page)
+        page = self.url_open(f"/my/orders/{quotation.id}?payment_amount={quotation.amount_total}").text
+        self.assertIn("o_payment_form", page)
+        page = self.url_open(f"/my/orders/{rejected.id}").text
+        self.assertIn("No pudimos confirmar su solicitud de pedido", page)
+        self.assertIn("Sin existencias", page)
+        self.assertNotIn("This quotation has been cancelled", page)
+
+    def test_a_pending_request_cannot_be_accepted_or_paid_through_the_routes(self):
+        order = self._request()
+        self.authenticate("portal_requester", "portal_requester")
+        token = order._portal_ensure_token()
+        result = self.make_jsonrpc_request(f"/my/orders/{order.id}/accept", {
+            "access_token": token, "name": "Portal requester", "signature": "R0lGODlhAQABAAAAACw=",
+        })
+        self.assertIn("error", result)
+        self.assertFalse(order.signed_by)
+        with self.assertRaises(JsonRpcException):
+            self.make_jsonrpc_request(f"/my/orders/{order.id}/transaction", {
+                "access_token": token, "provider_id": self.card.id,
+                "payment_method_id": self.card.payment_method_ids.id, "token_id": None,
+                "amount": order.amount_total, "flow": "redirect", "tokenization_requested": False,
+                "landing_route": order.get_portal_url(), "is_validation": False,
+            })
+        self.assertEqual(order.state, "sent")
+        self.assertEqual(order.transaction_ids.provider_id, self.provider)
+
+    def test_a_confirmed_request_cancelled_later_is_shown_as_cancelled(self):
+        order = self._request()
+        order.action_confirm()
+        order._action_cancel()
+        self.assertEqual(order.dreyes_order_request_state, "confirmed")
+        self.authenticate("portal_requester", "portal_requester")
+        page = self.url_open(order.get_portal_url()).text
+        self.assertIn("This quotation has been cancelled", page)
+        self.assertNotIn("Solicitud de pedido confirmada", page)
+
+    def test_a_confirmed_request_back_to_quotation_is_listed_as_a_quotation(self):
+        order = self._request()
+        order.action_confirm()
+        order._action_cancel()
+        order.action_draft()
+        order.action_quotation_sent()
+        self.assertEqual((order.state, order.dreyes_order_request_state), ("sent", "confirmed"))
+        self.authenticate("portal_requester", "portal_requester")
+        self.assertIn(order.name, self.url_open("/my/quotes").text)
+        page = self.url_open(order.get_portal_url()).text
+        self.assertNotIn("Solicitud de pedido confirmada", page)
+
+    def test_the_dashboard_shows_the_pending_request(self):
+        if not self.env["ir.module.module"].search_count([("name", "=", "dreyes_client"), ("state", "=", "installed")]):
+            self.skipTest("dreyes_client is not installed")
+        order = self._request()
+        self.authenticate("portal_requester", "portal_requester")
+        home = self.url_open("/my/home").text
+        self.assertIn(order.name, home)
+        self.assertIn("Pendiente de verificación", home)

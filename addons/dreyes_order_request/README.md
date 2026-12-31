@@ -18,7 +18,11 @@ Forma de pago **"Solicitud de pedido"** para el eCommerce: el cliente termina el
   - **Rechazar solicitud** (también el botón Cancelar de la orden) abre un asistente que exige el motivo: cancela la orden y su transacción y le envía al cliente el aviso con el motivo, que queda visible en la orden. La cancelación masiva desde la lista no admite solicitudes pendientes; el código que cancela órdenes las sigue cancelando (quedan rechazadas, sin aviso).
   - Al actualizar a 19.0.1.3.0, las solicitudes pendientes toman sus líneas actuales como lo solicitado; sin ese registro, el correo de confirmación no indica cambios.
   - Una solicitud rechazada que vuelve a cotización queda otra vez pendiente.
-- Mientras está pendiente, el cliente no puede aceptarla ni pagarla desde el portal, y no se admite ningún pago de la orden con otra forma de pago.
+- **Portal del cliente:**
+  - las solicitudes aparecen en *Sus pedidos* (`/my/orders`), no en las cotizaciones, con su estado: "Pendiente de verificación", "Confirmado" o "Rechazado";
+  - la página de la orden muestra el estado y, si fue rechazada, el motivo;
+  - mientras está pendiente, el cliente no puede aceptarla ni pagarla: no se muestran los botones ni el formulario de pago (ni con un importe en la URL), y las rutas lo rechazan aunque se llamen directamente;
+  - con `dreyes_client`, el panel `/my/home` muestra el estado de las órdenes recientes.
 - No se envía el correo nativo de "pago pendiente": el cliente no pagó nada.
 - **Avisos de una solicitud nueva** (una sola vez, aunque la transacción se reprocese):
   - al cliente, un correo de acuse de recibo con el detalle de la orden (plantilla editable "Solicitud de pedido: acuse de recibo al cliente");
