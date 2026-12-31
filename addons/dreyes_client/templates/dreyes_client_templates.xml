@@ -80,16 +80,23 @@
                                     <tr>
                                         <th>Orden</th>
                                         <th>Fecha</th>
+                                        <th>Estado</th>
                                         <th class="text-end">Total</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     <tr t-if="not dreyes_client_recent_orders">
-                                        <td colspan="3" class="text-center text-secondary py-5">No hay ordenes recientes.</td>
+                                        <td colspan="4" class="text-center text-secondary py-5">No hay ordenes recientes.</td>
                                     </tr>
                                     <tr t-foreach="dreyes_client_recent_orders" t-as="order">
                                         <td class="fw-semibold"><t t-esc="order.name"/></td>
                                         <td><span t-field="order.date_order" t-options='{"widget": "date"}'/></td>
+                                        <td>
+                                            <t t-set="request_state" t-value="'dreyes_order_request_state' in order and order.dreyes_order_request_state"/>
+                                            <span t-if="request_state == 'pending'" class="badge bg-warning-lt">Pendiente de verificación</span>
+                                            <span t-elif="order.state == 'sale'" class="badge bg-success-lt">Confirmada</span>
+                                            <span t-else="" class="badge bg-secondary-lt">Cotización</span>
+                                        </td>
                                         <td class="text-end"><span t-field="order.amount_total" t-options='{"widget": "monetary", "display_currency": order.currency_id}'/></td>
                                     </tr>
                                 </tbody>

@@ -17,4 +17,49 @@
         </xpath>
     </template>
 
+    <!-- Portal: state of the order requests in the customer's orders. -->
+    <template id="portal_my_orders_order_request" inherit_id="sale.portal_my_orders">
+        <xpath expr="//th[@name='order_total']" position="before">
+            <th class="text-center">Estado</th>
+        </xpath>
+        <xpath expr="//td[@name='order_amount_total']" position="before">
+            <td class="text-center">
+                <t t-call="dreyes_order_request.order_request_state_badge"/>
+            </td>
+        </xpath>
+    </template>
+
+    <template id="order_request_state_badge" name="Order request state badge">
+        <span t-if="order.dreyes_order_request_state == 'pending'" class="badge rounded-pill text-bg-warning">
+            <i class="fa fa-fw fa-clock-o"/> Pendiente de verificación</span>
+        <span t-elif="order.dreyes_order_request_state == 'confirmed'" class="badge rounded-pill text-bg-success">
+            <i class="fa fa-fw fa-check"/> Confirmado</span>
+        <span t-elif="order.dreyes_order_request_state == 'rejected'" class="badge rounded-pill text-bg-danger">
+            <i class="fa fa-fw fa-remove"/> Rechazado</span>
+    </template>
+
+    <template id="sale_order_portal_order_request" inherit_id="sale.sale_order_portal_template">
+        <xpath expr="//div[@t-if=&quot;sale_order.state == 'cancel'&quot;]" position="attributes">
+            <attribute name="t-if">sale_order.state == 'cancel' and sale_order.dreyes_order_request_state != 'rejected'</attribute>
+        </xpath>
+        <xpath expr="//div[@t-if=&quot;sale_order.state == 'cancel' and sale_order.dreyes_order_request_state != 'rejected'&quot;]" position="after">
+            <div t-if="sale_order.dreyes_order_request_state == 'pending'" class="alert alert-warning d-print-none" role="status">
+                <strong>Solicitud de pedido pendiente de verificación.</strong>
+                Estamos revisando la disponibilidad de los productos y le avisaremos por correo cuando la confirmemos.
+                No se ha realizado ningún cobro.
+            </div>
+            <div t-elif="sale_order.dreyes_order_request_state == 'confirmed' and sale_order.state == 'sale'" class="alert alert-success alert-dismissible d-print-none" role="status">
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button>
+                <strong>Solicitud de pedido confirmada.</strong> La estamos preparando para el despacho.
+            </div>
+            <div t-elif="sale_order.dreyes_order_request_state == 'rejected'" class="alert alert-danger d-print-none" role="alert">
+                <strong>No pudimos confirmar su solicitud de pedido.</strong>
+                <t t-if="sale_order.dreyes_order_request_reason">
+                    <br/>Motivo: <span t-out="sale_order.dreyes_order_request_reason"/>
+                </t>
+                <br/><a role="button" href="#discussion"><i class="fa fa-comment"/> Escríbanos si tiene preguntas.</a>
+            </div>
+        </xpath>
+    </template>
+
 </odoo>

@@ -2,7 +2,7 @@
 {
     "name": "Dreyes Order Request",
     "summary": "Forma de pago \"Solicitud de pedido\": el pedido se verifica antes del despacho.",
-    "version": "19.0.1.3.0",
+    "version": "19.0.1.4.0",
     "author": "Wilfredo",
     "website": "https://dreyeslatinmarket.com",
     "category": "DReyes/Sales",
